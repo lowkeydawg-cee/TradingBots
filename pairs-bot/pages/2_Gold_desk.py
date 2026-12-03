@@ -204,7 +204,7 @@ else:
                f"leverage 1:{int(ac['leverage'] or 0)} · {ac['symbol']} bid {ac['bid']:,.2f} ask {ac['ask']:,.2f}")
     if not opened.empty:
         st.markdown("**Open trades**")
-        st.dataframe(opened[["tf", "side", "volume", "open_price", "sl", "tp", "profit", "score"]].rename(
+        st.dataframe(opened[["tf", "side", "volume", "open_price", "sl", "tp", "profit", "score"]].round(2).rename(
             columns={"open_price": "opened at", "sl": "stop", "tp": "target", "profit": f"profit {cur}"}),
             hide_index=True, width="stretch")
     if not done.empty:
@@ -212,7 +212,7 @@ else:
         show["closed"] = (pd.to_datetime(show["closed_ts"], unit="s", utc=True)
                           .dt.tz_convert("Africa/Kigali").dt.strftime("%d %b %H:%M"))
         st.markdown("**Closed trades**")
-        st.dataframe(show[["closed", "tf", "side", "volume", "open_price", "close_price", "profit", "score"]].rename(
+        st.dataframe(show[["closed", "tf", "side", "volume", "open_price", "close_price", "profit", "score"]].round(2).rename(
             columns={"closed": "closed (Kigali)", "open_price": "opened at", "close_price": "closed at",
                      "profit": f"profit {cur}"}), hide_index=True, width="stretch")
 
@@ -248,6 +248,9 @@ with st.form("gold_settings"):
     max_open = f2.number_input("Most trades open at once", min_value=1, max_value=5, value=int(cfg["max_open"]))
     cooldown = f3.number_input("Minutes to wait between new trades", min_value=0, max_value=1_440,
                                value=int(cfg["cooldown_min"]), step=5)
+    daily = st.number_input("Stop for the day after losing this many dollars", min_value=1.0, max_value=5_000.0,
+                            value=float(cfg["daily_loss_usd"]), step=50.0,
+                            help="Counts trades closed today plus open ones. Resets at midnight UTC (2 AM Kigali).")
     f4, f5 = st.columns([2, 1])
     tfs = f4.multiselect("Timeframes it trades", list(g.TIMEFRAMES),
                          default=[t for t in cfg["timeframes"] if t in g.TIMEFRAMES],
@@ -257,7 +260,7 @@ with st.form("gold_settings"):
     if st.form_submit_button("Save settings"):
         _c = _write_conn()
         mt5_gold.save_settings(_c, risk_usd=risk, max_open=int(max_open), cooldown_min=int(cooldown),
-                               timeframes=tuple(tfs), min_score=int(min_score))
+                               timeframes=tuple(tfs), min_score=int(min_score), daily_loss_usd=daily)
         _c.commit()
         _c.close()
         st.success("Saved. The bot uses them from its next check, within a minute.")
@@ -286,7 +289,34 @@ fig.update_layout(height=420, margin=dict(l=10, r=10, t=10, b=10), xaxis_rangesl
 st.plotly_chart(fig, width="stretch")
 
 # Track record, events, news ----------------------------------------------------------------------
-t_track, t_events, t_news, t_all = st.tabs(["Track record", "Big events", "Gold news", "All timeframes"])
+t_track, t_tested, t_events, t_news, t_all = st.tabs(["Track record", "Tested on past gold", "Big events", "Gold news",
+                                                     "All timeframes"])
+
+with t_tested:
+    val = rows("SELECT * FROM gold_validation ORDER BY tf")
+    if val.empty:
+        st.caption("Not tested yet. Run `python gold_validate.py` on the computer with MetaTrader: it replays the advice "
+                   "over past gold, after costs, and shows here whether higher scores really win more.")
+    else:
+        st.caption("The same advice, stop, target and 4-loss pause, replayed over past gold candles using only what was "
+                   f"known at each moment, after costs, risking ${g.RISK_USD:,.0f} a trade. Past results don't promise "
+                   "future ones.")
+        out = []
+        for _, v in val.iterrows():
+            b = json.loads(v["bands"])
+            band = lambda x: "-" if not x["trades"] else f"{x['trades']} · {x['win_rate']:.0%} won · ${x['usd']:+,.0f}"
+            out.append({"timeframe": v["tf"], "verdict": v["verdict"], "trades": int(v["trades"]),
+                        "won": f"{v['win_rate']:.0%}", "demo $": round(v["usd"]), "worst drop $": round(v["max_dd_usd"]),
+                        "score 60-74": band(b["60-74"]), "score 75+": band(b["75+"]),
+                        "days": round((v["end"] - v["start"]) / 86400), "prices": v["source"], "why": v["reason"]})
+        out = pd.DataFrame(out)
+        out["timeframe"] = pd.Categorical(out["timeframe"], list(g.TIMEFRAMES), ordered=True)
+        st.dataframe(out.sort_values("timeframe"), hide_index=True, width="stretch")
+        if (val["source"] == "sim").any():
+            st.warning("Some rows were tested on SIMULATED prices, which prove nothing. Run it on real gold.")
+        st.caption("PASSES: made money after costs in both halves of the period. PASSES*: same, but 75+ scores were no "
+                   "better than 60-74. MIXED: lost in one half. LOSES: lost overall. TOO FEW: under 30 trades. Turn off "
+                   "timeframes that don't pass in Bot controls.")
 
 with t_track:
     conn = sqlite3.connect(f"file:{Path(DB).as_posix()}?mode=ro", uri=True)
@@ -303,8 +333,11 @@ with t_track:
     past = rows("SELECT ts, action, score, entry, stop, target, result, r, usd FROM gold_advice "
                 "WHERE tf = ? AND action != 'WAIT' ORDER BY ts DESC LIMIT 20", (tf,))
     if not past.empty:
-        past["ts"] = pd.to_datetime(past["ts"], unit="s", utc=True)
-        st.dataframe(past.rename(columns={"ts": "when (UTC)", "usd": "demo $"}), hide_index=True, width="stretch")
+        past["ts"] = (pd.to_datetime(past["ts"], unit="s", utc=True).dt.tz_convert("Africa/Kigali")
+                      .dt.strftime("%d %b %H:%M"))
+        past = past.round(2).astype(object).where(past.notna(), "")
+        st.dataframe(past.rename(columns={"ts": "when (Kigali)", "usd": "demo $", "r": "R"}), hide_index=True,
+                     width="stretch")
 
 with t_events:
     ev = rows("SELECT ts, title, impact, forecast, previous FROM gold_events WHERE ts >= ? ORDER BY ts LIMIT 30",
@@ -333,7 +366,7 @@ with t_all:
                 "(SELECT tf, MAX(ts) AS ts FROM gold_advice GROUP BY tf) m ON a.tf = m.tf AND a.ts = m.ts")
     if not allv.empty:
         allv["tf"] = pd.Categorical(allv["tf"], list(g.TIMEFRAMES), ordered=True)
-        st.dataframe(allv.sort_values("tf"), hide_index=True, width="stretch")
+        st.dataframe(allv.sort_values("tf").round(2), hide_index=True, width="stretch")
 
 st.caption("Scores come from how strongly the signals agree and how often the same setup worked before on this "
            "timeframe. No trade is ever guaranteed. Demo money, not financial advice.")

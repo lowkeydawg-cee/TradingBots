@@ -331,6 +331,20 @@ class Advice:
         return "high confidence" if self.score >= HIGH_SCORE else "moderate"
 
 
+def score_of(s: float, win_rate: float, cases: int, cost_share: float) -> int:
+    """The 0-100 score: half signal strength, half past win rate; capped without enough history; costs subtract."""
+    score = int(round(100 * (0.5 * abs(s) + 0.5 * win_rate)))
+    if cases < MIN_CASES:
+        score = min(score, MIN_SCORE - 1)
+    if cost_share > 0.15:
+        score = max(0, score - int(round(40 * (cost_share - 0.15))))
+    return score
+
+
+def action_of(s: float, score: int) -> str:
+    return ("BUY" if s > 0 else "SELL") if score >= MIN_SCORE and abs(s) >= 0.35 else "WAIT"
+
+
 def advise(df: pd.DataFrame, tf: str, source: str = "sim", news_mood: float = 0.0,
            event: str | None = None, paused: bool = False, hist: pd.DataFrame | None = None) -> Advice:
     """One piece of advice from closed candles ``df`` (oldest first)."""
@@ -351,16 +365,14 @@ def advise(df: pd.DataFrame, tf: str, source: str = "sim", news_mood: float = 0.
     cost_share = 2 * cost_bps / 1e4 * price / (TARGET_ATR * atr)
     hist = history_table(df, cost_bps) if hist is None else hist
     wr, cases, avg_r = track_record(hist, side, abs(s))
-    score = int(round(100 * (0.5 * abs(s) + 0.5 * wr)))
+    score = score_of(s, wr, cases, cost_share)
     if cases >= MIN_CASES:
         why.append(f"this setup reached its target {wr:.0%} of {cases} past times here (average {avg_r:+.2f}R after costs)")
     else:
         why.append(f"only {cases} similar past setups here: not enough history to trust it")
-        score = min(score, MIN_SCORE - 1)
     if cost_share > 0.15:
         why.append(f"costs eat {cost_share:.0%} of the target on this timeframe")
-        score = max(0, score - int(round(40 * (cost_share - 0.15))))
-    action = ("BUY" if side > 0 else "SELL") if score >= MIN_SCORE and abs(s) >= 0.35 else "WAIT"
+    action = action_of(s, score)
     if action != "WAIT" and event:
         why.insert(0, f"standing aside: {event}")
         action = "WAIT"

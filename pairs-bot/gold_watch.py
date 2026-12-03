@@ -96,9 +96,16 @@ class GoldDesk:
     # -- MetaTrader demo trades -------------------------------------------------------------------
     def place(self, advice: g.Advice) -> str | None:
         """Puts a new BUY or SELL on the MT5 demo account when trading is on for its timeframe. Returns an alert or None."""
+        import mt5_gold
         t = getattr(self, "trade", None)
         if (not self.trader or not t or not t["trade"] or self.blocked or advice.tf not in t["timeframes"]
                 or advice.score < t["min_score"]):
+            return None
+        limit = t.get("daily_loss_usd")
+        if limit and mt5_gold.today_profit(self.conn, with_open=True) <= -limit:
+            if g.once(self.conn, f"daily-loss-{time.strftime('%Y-%m-%d', time.gmtime())}", time.time()):
+                return (f"Gold desk: today's demo loss reached ${limit:,.0f}, so no new trades until tomorrow (UTC). "
+                        "Open trades keep their stop and target.")
             return None
         if t.get("cooldown_min"):
             last = self.conn.execute("SELECT MAX(opened_ts) FROM gold_trades").fetchone()[0]
