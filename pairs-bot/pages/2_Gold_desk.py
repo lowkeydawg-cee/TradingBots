@@ -18,6 +18,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 import gold as g
+import mt5_gold
 
 st.set_page_config(page_title="Gold desk", page_icon="🥇", layout="wide")
 
@@ -72,6 +73,7 @@ def rows(sql: str, params: tuple = ()) -> pd.DataFrame:
 beat = rows("SELECT ts, source FROM gold_heartbeat WHERE id = 1")
 source = beat["source"].iat[0] if not beat.empty else "none"
 SOURCE_NAME = {"oanda": "spot gold XAU/USD (OANDA)", "alpaca": "GLD gold fund (Alpaca, US hours)",
+               "mt5": "XAUUSD from your MetaTrader 5 demo account",
                "sim": "SIMULATED prices", "none": "no prices yet"}
 updated = f"updated {time.strftime('%d %b %H:%M', time.localtime(beat['ts'].iat[0]))}" if not beat.empty else "not started"
 st.markdown(f'<div class="gd-head"><h1>Gold desk</h1><p>{SOURCE_NAME.get(source, source)} · {updated} · '
@@ -81,11 +83,19 @@ if beat.empty:
     st.info("The gold desk hasn't run yet. Start it with `python gold_watch.py` (start-trading.bat does this), "
             "or try it offline with `python gold_watch.py --source sim --once`.")
     st.stop()
+market_open, session = mt5_gold.gold_session()
 if time.time() - beat["ts"].iat[0] > 15 * 60:
     st.warning("NOT LIVE: the gold desk hasn't checked prices for over 15 minutes. Is gold_watch.py running, "
                "and is the computer awake?")
 if source == "sim":
-    st.warning("These are SIMULATED prices, for trying the page out. Add OANDA_TOKEN (or Alpaca keys) to .env for real gold.")
+    st.warning("These are SIMULATED prices, for trying the page out. Set GOLD_SOURCE=mt5 (MetaTrader 5) or OANDA_TOKEN "
+               "in .env for real gold.")
+nxt = rows("SELECT ts, title FROM gold_events WHERE impact = 'High' AND ts >= ? ORDER BY ts LIMIT 1", (time.time(),))
+if not nxt.empty:
+    mins = int((nxt["ts"].iat[0] - time.time()) // 60)
+    when = f"in {mins} min" if mins < 120 else f"in {mins // 60} h" if mins < 48 * 60 else f"in {mins // 1440} days"
+    (st.warning if mins < 120 else st.caption)(f"Next big US announcement: **{nxt['title'].iat[0]}** {when}. "
+                                               "The bot stands aside around it.")
 
 tf = st.radio("Timeframe", list(g.TIMEFRAMES), index=2, horizontal=True,
               help="Shorter timeframes trade more often, so costs take a bigger share of each target.")
@@ -123,6 +133,33 @@ status = (f"Paused: {state['note'].iat[0]}" if paused else
 c4.markdown(f'<div class="gd-card"><div class="gd-k">Loss streak</div><div class="gd-v">{"⏸" if paused else streak}</div>'
             f'<div class="gd-s">{status}</div></div>', unsafe_allow_html=True)
 
+# Market now ---------------------------------------------------------------------------------------
+mkt = g.market_read(bars.assign(time=pd.to_datetime(bars["ts"], unit="s", utc=True)).set_index("time"), g.TIMEFRAMES[tf])
+acct = rows("SELECT * FROM gold_account WHERE id = 1")
+if not acct.empty and pd.notna(acct["spread"].iat[0]):
+    spread = float(acct["spread"].iat[0])
+    spread_note = "live from MetaTrader"
+else:
+    spread = 2 * g.SPREAD_BPS.get(source, 2.0) / 1e4 * last
+    spread_note = "estimate"
+st.markdown("#### Market now")
+m1, m2, m3, m4 = st.columns(4)
+m1.markdown(f'<div class="gd-card"><div class="gd-k">Buyers vs sellers</div><div class="gd-v">{mkt["pressure"]:.0%}'
+            f'<span class="gd-s"> buyers</span></div><div class="gd-bar"><i style="width:{mkt["pressure"]:.0%}"></i></div>'
+            f'<div class="gd-s">{mkt["pressure_words"]} (last 20 {tf} candles)</div></div>', unsafe_allow_html=True)
+m2.markdown(f'<div class="gd-card"><div class="gd-k">Momentum</div><div class="gd-v">{mkt["rsi"]:.0f}'
+            f'<span class="gd-s"> RSI</span></div><div class="gd-s">{mkt["momentum"]}</div></div>', unsafe_allow_html=True)
+m3.markdown(f'<div class="gd-card"><div class="gd-k">Volatility</div><div class="gd-v">${mkt["day_range"]:,.0f}'
+            f'<span class="gd-s"> a day</span></div><div class="gd-s">{mkt["volatility"]}; gold moves about this much '
+            f'in a normal day</div></div>', unsafe_allow_html=True)
+m4.markdown(f'<div class="gd-card"><div class="gd-k">Session</div><div class="gd-v" style="font-size:1.2rem">'
+            f'{"Open" if market_open else "Closed"}</div><div class="gd-s">{session}</div></div>', unsafe_allow_html=True)
+risk_now = g.STOP_ATR * float(g.indicators(bars.set_index("ts")).iloc[-1]["atr"])
+st.markdown(f"**Key levels ({tf}):** resistance **{mkt['resistance']:,.2f}**, support **{mkt['support']:,.2f}**; "
+            f"last 24 hours high **{mkt['day_high']:,.2f}**, low **{mkt['day_low']:,.2f}**.  \n"
+            f"**Cost per trade:** spread {spread:,.2f} ({spread_note}), which is {spread / risk_now:.0%} of a "
+            f"{tf} stop distance. On short timeframes that share is bigger, so the bot needs stronger setups there.")
+
 if action != "WAIT":
     risk, reward = abs(a["entry"] - a["stop"]), abs(a["target"] - a["entry"])
     st.markdown(f"**Plan:** {action.lower()} near **{a['entry']:,.2f}**, stop **{a['stop']:,.2f}**, target "
@@ -134,6 +171,49 @@ if paused and st.button(f"Resume {tf} now"):
     conn.commit()
     conn.close()
     st.success(f"{tf} resumes on the next pass of the gold desk.")
+
+# MetaTrader demo account ---------------------------------------------------------------------------
+st.markdown("#### MetaTrader demo account")
+trades = rows("SELECT * FROM gold_trades ORDER BY opened_ts DESC")
+if acct.empty:
+    st.caption("Not connected. To place demo trades: install MetaTrader 5, open a DEMO account, turn on Algo Trading, "
+               "set GOLD_SOURCE=mt5 in .env and restart start-trading.bat. Real-money accounts are always refused.")
+else:
+    ac = acct.iloc[0]
+    cur = ac["currency"] or "USD"
+    opened = trades[trades["status"] == "open"] if not trades.empty else trades
+    done = trades[trades["status"] == "closed"] if not trades.empty else trades
+    _ro = sqlite3.connect(f"file:{Path(DB).as_posix()}?mode=ro", uri=True)
+    today = mt5_gold.today_profit(_ro)
+    _ro.close()
+    if not int(ac["demo"]):
+        st.error("This MetaTrader account is NOT a demo account, so the bot is not trading. Log in to a demo account.")
+    if time.time() - float(ac["ts"]) > 15 * 60:
+        st.warning("These account numbers are over 15 minutes old: is MetaTrader open and gold_watch.py running?")
+    a1, a2, a3, a4 = st.columns(4)
+    a1.metric("Balance", f"{ac['balance']:,.2f} {cur}")
+    a2.metric("Equity", f"{ac['equity']:,.2f} {cur}", f"{ac['profit']:+,.2f} open")
+    a3.metric("Closed today", f"{today:+,.2f} {cur}")
+    if done.empty:
+        a4.metric("Closed trades", "0")
+    else:
+        a4.metric("Closed trades", f"{len(done)}",
+                  f"{(done['profit'] > 0).mean():.0%} won, {done['profit'].sum():+,.2f} total")
+    st.caption(f"Account {ac['login']} on {ac['server']} · {'demo' if int(ac['demo']) else 'REAL'} · {ac['note']} · "
+               f"leverage 1:{int(ac['leverage'] or 0)} · {ac['symbol']} bid {ac['bid']:,.2f} ask {ac['ask']:,.2f}")
+    if not opened.empty:
+        st.markdown("**Open trades**")
+        st.dataframe(opened[["tf", "side", "volume", "open_price", "sl", "tp", "profit", "score"]].rename(
+            columns={"open_price": "opened at", "sl": "stop", "tp": "target", "profit": f"profit {cur}"}),
+            hide_index=True, width="stretch")
+    if not done.empty:
+        show = done.head(30).copy()
+        show["closed"] = (pd.to_datetime(show["closed_ts"], unit="s", utc=True)
+                          .dt.tz_convert("Africa/Kigali").dt.strftime("%d %b %H:%M"))
+        st.markdown("**Closed trades**")
+        st.dataframe(show[["closed", "tf", "side", "volume", "open_price", "close_price", "profit", "score"]].rename(
+            columns={"closed": "closed (Kigali)", "open_price": "opened at", "close_price": "closed at",
+                     "profit": f"profit {cur}"}), hide_index=True, width="stretch")
 
 # Chart --------------------------------------------------------------------------------------------
 view = g.indicators(bars.assign(time=pd.to_datetime(bars["ts"], unit="s", utc=True)).set_index("time")).tail(150)
