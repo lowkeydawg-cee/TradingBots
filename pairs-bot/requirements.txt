@@ -7,3 +7,4 @@ streamlit>=1.37
 plotly>=5.20
 python-dotenv>=1.0
 mcp>=1.2           # Jarvis / MCP assistants (mcp_server.py)
+defusedxml>=0.7         # safe parsing of the gold news feed
