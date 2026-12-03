@@ -204,7 +204,7 @@ else:
                f"leverage 1:{int(ac['leverage'] or 0)} · {ac['symbol']} bid {ac['bid']:,.2f} ask {ac['ask']:,.2f}")
     if not opened.empty:
         st.markdown("**Open trades**")
-        st.dataframe(opened[["tf", "side", "volume", "open_price", "sl", "tp", "profit", "score"]].rename(
+        st.dataframe(opened[["tf", "side", "volume", "open_price", "sl", "tp", "profit", "score"]].round(2).rename(
             columns={"open_price": "opened at", "sl": "stop", "tp": "target", "profit": f"profit {cur}"}),
             hide_index=True, width="stretch")
     if not done.empty:
@@ -212,7 +212,7 @@ else:
         show["closed"] = (pd.to_datetime(show["closed_ts"], unit="s", utc=True)
                           .dt.tz_convert("Africa/Kigali").dt.strftime("%d %b %H:%M"))
         st.markdown("**Closed trades**")
-        st.dataframe(show[["closed", "tf", "side", "volume", "open_price", "close_price", "profit", "score"]].rename(
+        st.dataframe(show[["closed", "tf", "side", "volume", "open_price", "close_price", "profit", "score"]].round(2).rename(
             columns={"closed": "closed (Kigali)", "open_price": "opened at", "close_price": "closed at",
                      "profit": f"profit {cur}"}), hide_index=True, width="stretch")
 
@@ -303,8 +303,11 @@ with t_track:
     past = rows("SELECT ts, action, score, entry, stop, target, result, r, usd FROM gold_advice "
                 "WHERE tf = ? AND action != 'WAIT' ORDER BY ts DESC LIMIT 20", (tf,))
     if not past.empty:
-        past["ts"] = pd.to_datetime(past["ts"], unit="s", utc=True)
-        st.dataframe(past.rename(columns={"ts": "when (UTC)", "usd": "demo $"}), hide_index=True, width="stretch")
+        past["ts"] = (pd.to_datetime(past["ts"], unit="s", utc=True).dt.tz_convert("Africa/Kigali")
+                      .dt.strftime("%d %b %H:%M"))
+        past = past.round(2).astype(object).where(past.notna(), "")
+        st.dataframe(past.rename(columns={"ts": "when (Kigali)", "usd": "demo $", "r": "R"}), hide_index=True,
+                     width="stretch")
 
 with t_events:
     ev = rows("SELECT ts, title, impact, forecast, previous FROM gold_events WHERE ts >= ? ORDER BY ts LIMIT 30",
@@ -333,7 +336,7 @@ with t_all:
                 "(SELECT tf, MAX(ts) AS ts FROM gold_advice GROUP BY tf) m ON a.tf = m.tf AND a.ts = m.ts")
     if not allv.empty:
         allv["tf"] = pd.Categorical(allv["tf"], list(g.TIMEFRAMES), ordered=True)
-        st.dataframe(allv.sort_values("tf"), hide_index=True, width="stretch")
+        st.dataframe(allv.sort_values("tf").round(2), hide_index=True, width="stretch")
 
 st.caption("Scores come from how strongly the signals agree and how often the same setup worked before on this "
            "timeframe. No trade is ever guaranteed. Demo money, not financial advice.")
