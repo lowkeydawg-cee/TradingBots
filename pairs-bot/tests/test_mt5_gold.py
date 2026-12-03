@@ -80,6 +80,9 @@ class FakeMT5:
 
     def order_send(self, req):
         self.sent.append(req)
+        if "position" in req:                                   # closing an open position
+            self.positions = [p for p in self.positions if p.ticket != req["position"]]
+            return NS(retcode=self.TRADE_RETCODE_DONE, order=0, deal=2, price=req["price"], comment="closed")
         self.next_ticket += 1
         self.positions.append(NS(ticket=self.next_ticket, magic=req["magic"], profit=0.0, sl=req["sl"], tp=req["tp"],
                                  type=req["type"], volume=req["volume"]))
@@ -224,3 +227,88 @@ def test_page_shows_the_metatrader_account(tmp_path, monkeypatch):
     assert [m.label for m in at.metric] == ["Balance", "Equity", "Closed today", "Closed trades"]
     assert at.metric[3].value == "1"
     assert any("Market now" in m.value for m in at.markdown)
+
+
+# -- controls from the page ----------------------------------------------------------------------------------------
+BASE = {"trade": True, "timeframes": ("1h",), "risk_usd": 100, "max_open": 3, "min_score": 60, "cooldown_min": 0}
+
+
+def test_page_settings_override_env_within_safe_limits():
+    c = db()
+    mg.save_settings(c, risk_usd=50, timeframes=("5m", "15m"), trade=False, max_open=99, min_score=10)
+    s = mg.load_settings(c, BASE)
+    assert s["risk_usd"] == 50 and s["timeframes"] == ("5m", "15m") and s["trade"] is False
+    assert s["max_open"] == 5 and s["min_score"] == g.MIN_SCORE           # clamped
+    with pytest.raises(KeyError):
+        mg.save_settings(c, real_account=True)
+
+
+def desk_with(t, c, **over):
+    return GoldDesk(c, t, None, timeframes=("1h",), fetch_news=False, trade={**BASE, **over})
+
+
+def fake_buy(monkeypatch, score=70):
+    monkeypatch.setattr(g, "advise", lambda df, tf, source, *a, **k: g.Advice(
+        (df.index[-1] + pd.Timedelta(hours=1)).timestamp(), tf, source, "BUY", score, 2650, 2650, 2635, 2675, ["t"]))
+
+
+def test_stop_button_means_no_new_trades(monkeypatch):
+    t, c = link(), g.connect(":memory:")
+    desk = desk_with(t, c)
+    mg.save_settings(c, trade=False)
+    fake_buy(monkeypatch)
+    asyncio.run(desk.step())
+    assert t.mt5.sent == [] and c.execute("SELECT trading, note FROM gold_account").fetchone() == (0, "stopped from the page")
+
+
+def test_cooldown_between_trades(monkeypatch):
+    t, c = link(), g.connect(":memory:")
+    desk = desk_with(t, c, timeframes=("1h", "4h"), cooldown_min=30)
+    desk.timeframes = ("1h", "4h")
+    fake_buy(monkeypatch)
+    asyncio.run(desk.step())
+    assert len(t.mt5.sent) == 1                                            # the 4h buy waits for the cooldown
+
+
+def test_real_account_blocks_trading_for_good(monkeypatch):
+    t, c = link(demo=False), g.connect(":memory:")
+    desk = desk_with(t, c)
+    fake_buy(monkeypatch)
+    alerts = asyncio.run(desk.step())
+    assert t.mt5.sent == [] and any("REAL-money" in a for a in alerts) and desk.blocked
+    assert c.execute("SELECT trading FROM gold_account").fetchone()[0] == 0
+
+
+def test_close_all_request_from_the_page():
+    t, c = link(), g.connect(":memory:")
+    desk = desk_with(t, c)
+    t.open_trade(c, buy("1h"), 1, 100, 3)
+    t.open_trade(c, buy("4h"), 2, 100, 3)
+    mg.request(c, "close_all")
+    alerts = asyncio.run(desk.step())
+    assert t.mt5.positions == [] and any("closed 2 of 2" in a for a in alerts)
+    assert [r for r in t.mt5.sent if "position" in r][0]["type"] == FakeMT5.ORDER_TYPE_SELL
+    assert not mg.take_request(c, "close_all")                             # done once
+
+
+def test_page_start_stop_and_settings(tmp_path, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    path = str(tmp_path / "gold.db")
+    t, c = link(), g.connect(path)
+    asyncio.run(desk_with(t, c).step())
+    c.commit()
+    c.close()
+    monkeypatch.setenv("GOLD_DB_PATH", path)
+    monkeypatch.delenv("DASHBOARD_PASSWORD", raising=False)
+    monkeypatch.delenv("MT5_TRADE", raising=False)
+    at = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "pages" / "2_Gold_desk.py"), default_timeout=60).run()
+    assert not at.exception
+    at.button(key="startstop").click().run()
+    c = g.connect(path)
+    assert mg.load_settings(c, BASE)["trade"] is False
+    c.close()
+    at.number_input[0].set_value(40.0)
+    at.button[[b.label for b in at.button].index("Save settings")].click().run()
+    assert not at.exception
+    c = g.connect(path)
+    assert mg.load_settings(c, BASE)["risk_usd"] == 40.0

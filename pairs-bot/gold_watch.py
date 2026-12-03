@@ -53,7 +53,9 @@ class GoldDesk:
         if self.trader:
             import mt5_gold
             mt5_gold.ensure_schema(conn)
-            self.trade = trade if trade is not None else mt5_gold.trade_settings()
+            self.base_trade = trade if trade is not None else mt5_gold.trade_settings()
+            self.trade = mt5_gold.load_settings(conn, self.base_trade)
+        self.blocked: str | None = None          # set when MT5 is on a real-money account: no trading until restart
         self.notifier = notifier or Notifier(prefix="gold")
         self.timeframes = tuple(timeframes)
         self.fetch_news = fetch_news
@@ -95,8 +97,14 @@ class GoldDesk:
     def place(self, advice: g.Advice) -> str | None:
         """Puts a new BUY or SELL on the MT5 demo account when trading is on for its timeframe. Returns an alert or None."""
         t = getattr(self, "trade", None)
-        if not self.trader or not t or not t["trade"] or advice.tf not in t["timeframes"] or advice.score < t["min_score"]:
+        if (not self.trader or not t or not t["trade"] or self.blocked or advice.tf not in t["timeframes"]
+                or advice.score < t["min_score"]):
             return None
+        if t.get("cooldown_min"):
+            last = self.conn.execute("SELECT MAX(opened_ts) FROM gold_trades").fetchone()[0]
+            if last and time.time() - last < t["cooldown_min"] * 60:
+                log.info("gold %s MT5: skipped, cooling down %s min between trades", advice.tf, t["cooldown_min"])
+                return None
         aid = self.conn.execute("SELECT id FROM gold_advice WHERE ts=? AND tf=? AND source=?",
                                 (advice.ts, advice.tf, advice.source)).fetchone()[0]
         try:
@@ -104,19 +112,27 @@ class GoldDesk:
         except Exception as exc:
             log.error("MT5 order not placed: %s", exc)
             if type(exc).__name__ == "NotDemoError":     # a real-money account: stop trading until restarted
-                t["trade"] = False
+                self.blocked = str(exc)
                 return f"Gold desk stopped placing MT5 trades: {exc}"
             return None
         log.info("gold %s MT5: %s", advice.tf, what)
         return f"Gold {advice.tf} MT5 demo: {what}." if what.startswith("opened") else None
 
     def sync_trades(self, alerts: list[str]) -> None:
+        import mt5_gold
+        if mt5_gold.take_request(self.conn, "close_all"):
+            try:
+                what = self.trader.close_all(self.conn)
+            except Exception as exc:
+                what = f"not done: {exc}"
+            alerts.append(f"Gold desk, close all: {what}.")
         try:
             for ticket, tf, profit in self.trader.sync(self.conn):
                 alerts.append(f"Gold {tf} MT5 demo trade closed: {'+' if profit >= 0 else '-'}${abs(profit):,.2f}.")
             t = getattr(self, "trade", {}) or {}
-            self.trader.snapshot(self.conn, bool(t.get("trade")),
-                                 "trading " + ", ".join(t.get("timeframes", ())) if t.get("trade") else "trading off")
+            on = bool(t.get("trade")) and not self.blocked
+            self.trader.snapshot(self.conn, on, self.blocked or ("trading " + ", ".join(t.get("timeframes", ()))
+                                                                 if on else "stopped from the page"))
         except Exception as exc:
             log.warning("MT5 account update failed: %s", exc)
 
@@ -125,6 +141,9 @@ class GoldDesk:
         self.refresh_news(now)
         events, mood = self.events(), g.news_mood(self.news(), now)
         alerts: list[str] = []
+        if self.trader:
+            import mt5_gold
+            self.trade = mt5_gold.load_settings(self.conn, self.base_trade)
         for e in events:
             if e["impact"] == "High" and now <= e["ts"] <= now + 3600 and g.once(self.conn, f"event-{e['ts']}-{e['title']}", now):
                 alerts.append(f"Heads up: {e['title']} (US) in {int((e['ts'] - now) // 60)} min. "
