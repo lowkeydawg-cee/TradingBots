@@ -55,7 +55,7 @@ STOP_ATR, TARGET_ATR = 1.5, 2.5    # stop and target, in average candle ranges (
 HORIZON = 48                       # candles an advice has to play out
 MIN_CASES = 20                     # past cases needed before the track record counts
 RISK_USD = 100.0                   # demo dollars at risk per advice (1% of $10,000)
-SPREAD_BPS = {"oanda": 2.0, "alpaca": 1.5, "sim": 2.0}   # round-trip cost estimate per side, in basis points
+SPREAD_BPS = {"oanda": 2.0, "alpaca": 1.5, "sim": 2.0, "mt5": 2.5}   # round-trip cost estimate per side, in basis points
 EVENT_WINDOW = {"5m": 60, "15m": 60, "1h": 120, "4h": 240, "1D": 720}  # minutes before a big event to stand aside
 
 
@@ -150,10 +150,13 @@ class SimGold:
 
 
 def source_from_env(env: dict | None = None):
-    """OANDA if OANDA_TOKEN is set, else Alpaca GLD if Alpaca keys are set, else simulated (GOLD_SOURCE overrides)."""
+    """MetaTrader 5 when GOLD_SOURCE=mt5; else OANDA if OANDA_TOKEN is set, else Alpaca GLD, else simulated."""
     import os
     env = env if env is not None else os.environ
     want = env.get("GOLD_SOURCE", "").lower()
+    if want == "mt5":
+        import mt5_gold
+        return mt5_gold.from_env(env)
     if want in ("", "oanda") and env.get("OANDA_TOKEN"):
         return OandaGold(env["OANDA_TOKEN"], env.get("OANDA_ENV", "practice"))
     if want in ("", "alpaca") and env.get("ALPACA_API_KEY") and env.get("ALPACA_SECRET_KEY"):
@@ -181,6 +184,33 @@ def indicators(df: pd.DataFrame) -> pd.DataFrame:
     out["atr"] = tr.ewm(alpha=1 / 14, adjust=False).mean()
     out["atr100"] = tr.rolling(100, min_periods=20).mean()
     return out
+
+
+def market_read(df: pd.DataFrame, minutes: int) -> dict:
+    """Plain-words read of the market now: buyer/seller pressure, momentum, volatility, normal range, key levels."""
+    ind = indicators(df)
+    last = ind.iloc[-1]
+    recent = ind.tail(20)
+    span = (recent["high"] - recent["low"]).replace(0, np.nan)
+    where = ((recent["close"] - recent["low"]) / span).mean()           # 1 = closing at the highs, 0 = at the lows
+    up_share = float((recent["close"] > recent["open"]).mean())
+    pressure = float(np.clip(0.5 * (where if pd.notna(where) else 0.5) + 0.5 * up_share, 0, 1))
+    rsi = float(last["rsi"])
+    momentum = ("overbought: may pause or pull back" if rsi >= 70 else "oversold: may bounce" if rsi <= 30 else
+                "rising" if rsi >= 55 else "falling" if rsi <= 45 else "neutral")
+    ratio = float(last["atr"] / last["atr100"]) if pd.notna(last["atr100"]) and last["atr100"] else 1.0
+    vol = "expanding: bigger swings than usual" if ratio >= 1.3 else ("calm: smaller swings than usual" if ratio <= 0.75
+                                                                     else "normal")
+    per_day = max(1, round(1440 / minutes))
+    day_range = float(last["atr"]) * math.sqrt(per_day) if minutes < 1440 else float(last["atr"])
+    look = ind.tail(min(len(ind), max(50, per_day)))
+    day = ind[ind.index >= ind.index[-1] - pd.Timedelta(days=1)] if minutes < 1440 else ind.tail(1)
+    return {"price": float(last["close"]), "pressure": pressure,
+            "pressure_words": "buyers in control" if pressure >= 0.6 else ("sellers in control" if pressure <= 0.4
+                                                                         else "balanced"),
+            "rsi": rsi, "momentum": momentum, "vol_ratio": ratio, "volatility": vol, "day_range": day_range,
+            "resistance": float(look["high"].max()), "support": float(look["low"].min()),
+            "day_high": float(day["high"].max()), "day_low": float(day["low"].min())}
 
 
 def strength(row: pd.Series, news_mood: float = 0.0) -> tuple[float, list[str]]:

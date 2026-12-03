@@ -5,12 +5,15 @@
     python gold_watch.py --source sim     # offline, simulated prices
     python gold_watch.py --resume 1h      # resume a timeframe paused after 4 losses in a row
 
+With GOLD_SOURCE=mt5 in .env, prices come from MetaTrader 5 on this computer and each BUY or SELL is also placed on
+your MT5 DEMO account with its stop and target (see mt5_gold.py; real-money accounts are refused).
+
 Prices: spot gold (XAU/USD) when OANDA_TOKEN is in .env (a free OANDA practice account), else GLD from Alpaca
 when your Alpaca paper keys are in .env, else simulated. Alerts go to your phone through ntfy (NTFY_TOPIC in .env):
   - a new BUY or SELL scored 75 or more ("high confidence"; never "guaranteed")
   - a timeframe paused after 4 losses in a row, and when it resumes
   - a big US announcement (Fed, inflation, jobs) due within the hour
-Writes only to gold.db (GOLD_DB_PATH). Demo money: no orders are placed. Not financial advice.
+Writes only to gold.db (GOLD_DB_PATH). Orders only ever go to an MT5 demo account. Not financial advice.
 """
 
 from __future__ import annotations
@@ -44,8 +47,13 @@ def _load_env() -> None:
 
 class GoldDesk:
     def __init__(self, conn, source, notifier: Notifier | None = None, timeframes=tuple(g.TIMEFRAMES),
-                 fetch_news: bool = True) -> None:
+                 fetch_news: bool = True, trade: dict | None = None) -> None:
         self.conn, self.source = conn, source
+        self.trader = source if hasattr(source, "open_trade") else None      # MetaTrader 5: places demo trades
+        if self.trader:
+            import mt5_gold
+            mt5_gold.ensure_schema(conn)
+            self.trade = trade if trade is not None else mt5_gold.trade_settings()
         self.notifier = notifier or Notifier(prefix="gold")
         self.timeframes = tuple(timeframes)
         self.fetch_news = fetch_news
@@ -83,6 +91,35 @@ class GoldDesk:
                 for r in self.conn.execute("SELECT ts, title, link, mood FROM gold_news ORDER BY ts DESC LIMIT 200")]
 
     # -- one pass ---------------------------------------------------------------------------------
+    # -- MetaTrader demo trades -------------------------------------------------------------------
+    def place(self, advice: g.Advice) -> str | None:
+        """Puts a new BUY or SELL on the MT5 demo account when trading is on for its timeframe. Returns an alert or None."""
+        t = getattr(self, "trade", None)
+        if not self.trader or not t or not t["trade"] or advice.tf not in t["timeframes"] or advice.score < t["min_score"]:
+            return None
+        aid = self.conn.execute("SELECT id FROM gold_advice WHERE ts=? AND tf=? AND source=?",
+                                (advice.ts, advice.tf, advice.source)).fetchone()[0]
+        try:
+            what = self.trader.open_trade(self.conn, advice, aid, t["risk_usd"], t["max_open"])
+        except Exception as exc:
+            log.error("MT5 order not placed: %s", exc)
+            if type(exc).__name__ == "NotDemoError":     # a real-money account: stop trading until restarted
+                t["trade"] = False
+                return f"Gold desk stopped placing MT5 trades: {exc}"
+            return None
+        log.info("gold %s MT5: %s", advice.tf, what)
+        return f"Gold {advice.tf} MT5 demo: {what}." if what.startswith("opened") else None
+
+    def sync_trades(self, alerts: list[str]) -> None:
+        try:
+            for ticket, tf, profit in self.trader.sync(self.conn):
+                alerts.append(f"Gold {tf} MT5 demo trade closed: {'+' if profit >= 0 else '-'}${abs(profit):,.2f}.")
+            t = getattr(self, "trade", {}) or {}
+            self.trader.snapshot(self.conn, bool(t.get("trade")),
+                                 "trading " + ", ".join(t.get("timeframes", ())) if t.get("trade") else "trading off")
+        except Exception as exc:
+            log.warning("MT5 account update failed: %s", exc)
+
     async def step(self, now: float | None = None) -> list[str]:
         now = now or time.time()
         self.refresh_news(now)
@@ -113,10 +150,17 @@ class GoldDesk:
             if note:
                 alerts.append(note)
             advice = g.advise(df, tf, self.source.name, mood, event, paused) if paused else probe
-            if g.save_advice(self.conn, advice) and advice.action != "WAIT" and advice.score >= g.HIGH_SCORE:
+            new = g.save_advice(self.conn, advice)
+            if new and advice.action != "WAIT" and advice.score >= g.HIGH_SCORE:
                 alerts.append(f"Gold {tf}: {advice.action} near {advice.price:,.2f}, score {advice.score} "
                               f"(high confidence, not guaranteed). Stop {advice.stop:,.2f}, target {advice.target:,.2f}. "
                               f"{advice.reasons[0]}.")
+            if new and advice.action != "WAIT":
+                note = self.place(advice)
+                if note:
+                    alerts.append(note)
+        if self.trader:
+            self.sync_trades(alerts)
         self.conn.execute("INSERT OR REPLACE INTO gold_heartbeat VALUES (1, ?, ?, ?)",
                           (now, self.source.name, json.dumps({"timeframes": list(self.timeframes)})))
         self.conn.commit()
