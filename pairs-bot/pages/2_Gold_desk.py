@@ -248,6 +248,9 @@ with st.form("gold_settings"):
     max_open = f2.number_input("Most trades open at once", min_value=1, max_value=5, value=int(cfg["max_open"]))
     cooldown = f3.number_input("Minutes to wait between new trades", min_value=0, max_value=1_440,
                                value=int(cfg["cooldown_min"]), step=5)
+    daily = st.number_input("Stop for the day after losing this many dollars", min_value=1.0, max_value=5_000.0,
+                            value=float(cfg["daily_loss_usd"]), step=50.0,
+                            help="Counts trades closed today plus open ones. Resets at midnight UTC (2 AM Kigali).")
     f4, f5 = st.columns([2, 1])
     tfs = f4.multiselect("Timeframes it trades", list(g.TIMEFRAMES),
                          default=[t for t in cfg["timeframes"] if t in g.TIMEFRAMES],
@@ -257,7 +260,7 @@ with st.form("gold_settings"):
     if st.form_submit_button("Save settings"):
         _c = _write_conn()
         mt5_gold.save_settings(_c, risk_usd=risk, max_open=int(max_open), cooldown_min=int(cooldown),
-                               timeframes=tuple(tfs), min_score=int(min_score))
+                               timeframes=tuple(tfs), min_score=int(min_score), daily_loss_usd=daily)
         _c.commit()
         _c.close()
         st.success("Saved. The bot uses them from its next check, within a minute.")

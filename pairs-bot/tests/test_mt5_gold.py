@@ -230,7 +230,8 @@ def test_page_shows_the_metatrader_account(tmp_path, monkeypatch):
 
 
 # -- controls from the page ----------------------------------------------------------------------------------------
-BASE = {"trade": True, "timeframes": ("1h",), "risk_usd": 100, "max_open": 3, "min_score": 60, "cooldown_min": 0}
+BASE = {"trade": True, "timeframes": ("1h",), "risk_usd": 100, "max_open": 3, "min_score": 60, "cooldown_min": 0,
+        "daily_loss_usd": 300}
 
 
 def test_page_settings_override_env_within_safe_limits():
@@ -312,3 +313,17 @@ def test_page_start_stop_and_settings(tmp_path, monkeypatch):
     assert not at.exception
     c = g.connect(path)
     assert mg.load_settings(c, BASE)["risk_usd"] == 40.0
+
+
+def test_daily_loss_limit_stops_new_trades_for_the_day(monkeypatch):
+    t, c = link(), g.connect(":memory:")
+    desk = desk_with(t, c, timeframes=("1h", "4h"), daily_loss_usd=150)
+    desk.timeframes = ("1h", "4h")
+    mg.ensure_schema(c)
+    c.execute("INSERT INTO gold_trades (ticket, tf, side, status, profit, closed_ts) VALUES (1, '1h', 'BUY', 'closed', -120, ?)",
+              (time.time(),))
+    c.execute("INSERT INTO gold_trades (ticket, tf, side, status, profit, opened_ts) VALUES (2, '4h', 'BUY', 'open', -40, ?)",
+              (time.time() - 7200,))
+    fake_buy(monkeypatch)
+    alerts = asyncio.run(desk.step())
+    assert t.mt5.sent == [] and sum("today's demo loss reached $150" in a for a in alerts) == 1

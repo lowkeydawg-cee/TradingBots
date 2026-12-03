@@ -242,13 +242,15 @@ def trade_settings(env: dict | None = None) -> dict:
             "risk_usd": float(env.get("MT5_RISK_USD", g.RISK_USD)),
             "max_open": int(env.get("MT5_MAX_OPEN", "3")),
             "min_score": int(env.get("MT5_MIN_SCORE", g.MIN_SCORE)),
-            "cooldown_min": int(env.get("MT5_COOLDOWN_MIN", "0"))}
+            "cooldown_min": int(env.get("MT5_COOLDOWN_MIN", "0")),
+            "daily_loss_usd": float(env.get("MT5_DAILY_LOSS_USD", 3 * g.RISK_USD))}
 
 
 SETTING_TYPES = {"trade": lambda v: v in ("1", "true", "True"), "timeframes": lambda v: tuple(
     t for t in v.split(",") if t in g.TIMEFRAMES), "risk_usd": float, "max_open": int, "min_score": int,
-    "cooldown_min": int}
-LIMITS = {"risk_usd": (1.0, 1_000.0), "max_open": (1, 5), "min_score": (g.MIN_SCORE, 100), "cooldown_min": (0, 1_440)}
+    "cooldown_min": int, "daily_loss_usd": float}
+LIMITS = {"risk_usd": (1.0, 1_000.0), "max_open": (1, 5), "min_score": (g.MIN_SCORE, 100), "cooldown_min": (0, 1_440),
+          "daily_loss_usd": (1.0, 5_000.0)}
 
 
 def load_settings(conn: sqlite3.Connection, base: dict) -> dict:
@@ -289,11 +291,15 @@ def from_env(env: dict | None = None) -> MT5Gold:
                    env.get("MT5_SERVER", ""), env.get("MT5_PATH", ""))
 
 
-def today_profit(conn: sqlite3.Connection) -> float:
+def today_profit(conn: sqlite3.Connection, with_open: bool = False) -> float:
+    """Demo profit of gold desk trades closed today (UTC); with_open adds the live profit of trades still open."""
     start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     row = conn.execute("SELECT COALESCE(SUM(profit), 0) FROM gold_trades WHERE status='closed' AND closed_ts >= ?",
                        (start,)).fetchone()
-    return float(row[0])
+    total = float(row[0])
+    if with_open:
+        total += float(conn.execute("SELECT COALESCE(SUM(profit), 0) FROM gold_trades WHERE status='open'").fetchone()[0])
+    return total
 
 
 def gold_session(now: datetime | None = None) -> tuple[bool, str]:
