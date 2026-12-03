@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS gold_trades (
     tp REAL, opened_ts REAL, score INTEGER, status TEXT DEFAULT 'open',   -- open / closed
     profit REAL DEFAULT 0, close_price REAL, closed_ts REAL, note TEXT
 );
+CREATE TABLE IF NOT EXISTS gold_settings (key TEXT PRIMARY KEY, value TEXT);   -- set from the Gold desk page
 CREATE TABLE IF NOT EXISTS gold_account (
     id INTEGER PRIMARY KEY CHECK (id = 1), ts REAL, login INTEGER, server TEXT, company TEXT, currency TEXT,
     balance REAL, equity REAL, profit REAL, margin_free REAL, leverage INTEGER, symbol TEXT, bid REAL, ask REAL,
@@ -194,6 +195,24 @@ class MT5Gold:
                       request["comment"]))
         return f"opened {advice.action} {lots:g} lots at {fill:,.2f}, stop {sl:,.2f}, target {tp:,.2f} (demo)"
 
+    def close_all(self, conn: sqlite3.Connection) -> str:
+        """Closes every open gold desk trade at market (demo account only). Returns what happened, in words."""
+        m = self.mt5
+        if not self.is_demo():
+            raise NotDemoError("MetaTrader is logged in to a REAL-money account. The gold desk only touches demo accounts.")
+        ours = [p for p in (m.positions_get(symbol=self.symbol) or ()) if MAGIC_BASE <= p.magic < MAGIC_BASE + 10_000]
+        tick, info = m.symbol_info_tick(self.symbol), m.symbol_info(self.symbol)
+        done = 0
+        for p in ours:
+            sell = p.type == m.ORDER_TYPE_BUY
+            res = m.order_send({"action": m.TRADE_ACTION_DEAL, "symbol": self.symbol, "volume": p.volume,
+                                "type": m.ORDER_TYPE_SELL if sell else m.ORDER_TYPE_BUY, "position": p.ticket,
+                                "price": tick.bid if sell else tick.ask, "deviation": 30, "magic": p.magic,
+                                "comment": "gold desk close all", "type_time": m.ORDER_TIME_GTC,
+                                "type_filling": self._filling(info)})
+            done += res is not None and res.retcode in (m.TRADE_RETCODE_DONE, m.TRADE_RETCODE_PLACED)
+        return f"closed {done} of {len(ours)} demo trades" if ours else "no demo trades were open"
+
     def sync(self, conn: sqlite3.Connection) -> list[tuple[int, str, float]]:
         """Updates open demo trades' live profit and closes those MT5 has closed. Returns (ticket, tf, profit) closed."""
         m, closed = self.mt5, []
@@ -222,7 +241,46 @@ def trade_settings(env: dict | None = None) -> dict:
             "timeframes": tuple(tfs),
             "risk_usd": float(env.get("MT5_RISK_USD", g.RISK_USD)),
             "max_open": int(env.get("MT5_MAX_OPEN", "3")),
-            "min_score": int(env.get("MT5_MIN_SCORE", g.MIN_SCORE))}
+            "min_score": int(env.get("MT5_MIN_SCORE", g.MIN_SCORE)),
+            "cooldown_min": int(env.get("MT5_COOLDOWN_MIN", "0"))}
+
+
+SETTING_TYPES = {"trade": lambda v: v in ("1", "true", "True"), "timeframes": lambda v: tuple(
+    t for t in v.split(",") if t in g.TIMEFRAMES), "risk_usd": float, "max_open": int, "min_score": int,
+    "cooldown_min": int}
+LIMITS = {"risk_usd": (1.0, 1_000.0), "max_open": (1, 5), "min_score": (g.MIN_SCORE, 100), "cooldown_min": (0, 1_440)}
+
+
+def load_settings(conn: sqlite3.Connection, base: dict) -> dict:
+    """``base`` (from .env) with whatever was changed on the Gold desk page on top, kept inside safe limits."""
+    out = dict(base)
+    for key, value in conn.execute("SELECT key, value FROM gold_settings"):
+        if key in SETTING_TYPES:
+            try:
+                out[key] = SETTING_TYPES[key](value)
+            except ValueError:
+                continue
+    for key, (lo, hi) in LIMITS.items():
+        if key in out:
+            out[key] = type(lo)(min(max(out[key], lo), hi))
+    return out
+
+
+def save_settings(conn: sqlite3.Connection, **values) -> None:
+    for key, value in values.items():
+        if key not in SETTING_TYPES:
+            raise KeyError(key)
+        text = ",".join(value) if key == "timeframes" else ("1" if value is True else "0" if value is False else str(value))
+        conn.execute("INSERT OR REPLACE INTO gold_settings VALUES (?, ?)", (key, text))
+
+
+def request(conn: sqlite3.Connection, what: str) -> None:
+    """Asks the running desk to do something on its next pass (only 'close_all' for now)."""
+    conn.execute("INSERT OR REPLACE INTO gold_settings VALUES (?, '1')", (f"request_{what}",))
+
+
+def take_request(conn: sqlite3.Connection, what: str) -> bool:
+    return conn.execute("DELETE FROM gold_settings WHERE key = ?", (f"request_{what}",)).rowcount > 0
 
 
 def from_env(env: dict | None = None) -> MT5Gold:

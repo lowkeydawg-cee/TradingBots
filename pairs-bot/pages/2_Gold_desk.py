@@ -175,6 +175,7 @@ if paused and st.button(f"Resume {tf} now"):
 # MetaTrader demo account ---------------------------------------------------------------------------
 st.markdown("#### MetaTrader demo account")
 trades = rows("SELECT * FROM gold_trades ORDER BY opened_ts DESC")
+opened = trades[trades["status"] == "open"] if not trades.empty else trades
 if acct.empty:
     st.caption("Not connected. To place demo trades: install MetaTrader 5, open a DEMO account, turn on Algo Trading, "
                "set GOLD_SOURCE=mt5 in .env and restart start-trading.bat. Real-money accounts are always refused.")
@@ -214,6 +215,62 @@ else:
         st.dataframe(show[["closed", "tf", "side", "volume", "open_price", "close_price", "profit", "score"]].rename(
             columns={"closed": "closed (Kigali)", "open_price": "opened at", "close_price": "closed at",
                      "profit": f"profit {cur}"}), hide_index=True, width="stretch")
+
+# Bot controls ------------------------------------------------------------------------------------
+def _write_conn():
+    conn = g.connect(DB)
+    mt5_gold.ensure_schema(conn)
+    return conn
+
+
+_c = _write_conn()
+cfg = mt5_gold.load_settings(_c, mt5_gold.trade_settings())
+_c.close()
+st.markdown("#### Bot controls")
+running = bool(cfg["trade"])
+b1, b2 = st.columns([1, 3])
+with b1:
+    if st.button("Stop trading" if running else "Start trading", type="primary" if not running else "secondary",
+                 key="startstop", width="stretch"):
+        _c = _write_conn()
+        mt5_gold.save_settings(_c, trade=not running)
+        _c.commit()
+        _c.close()
+        st.rerun()
+with b2:
+    st.markdown(f"**Engine: {'Running, placing demo trades' if running else 'Stopped: advice only, no new trades'}.** "
+                "Stopping never closes open trades; their stop and target stay in MetaTrader.")
+with st.form("gold_settings"):
+    f1, f2, f3 = st.columns(3)
+    risk = f1.number_input("Dollars lost if a trade hits its stop", min_value=1.0, max_value=1_000.0,
+                           value=float(cfg["risk_usd"]), step=10.0,
+                           help="The bot sizes every trade from this. $100 on a $10,000 demo account is 1%.")
+    max_open = f2.number_input("Most trades open at once", min_value=1, max_value=5, value=int(cfg["max_open"]))
+    cooldown = f3.number_input("Minutes to wait between new trades", min_value=0, max_value=1_440,
+                               value=int(cfg["cooldown_min"]), step=5)
+    f4, f5 = st.columns([2, 1])
+    tfs = f4.multiselect("Timeframes it trades", list(g.TIMEFRAMES),
+                         default=[t for t in cfg["timeframes"] if t in g.TIMEFRAMES],
+                         help="5m and 15m are scalping: more trades, and costs take a bigger bite of each one.")
+    min_score = f5.number_input("Lowest score it trades", min_value=g.MIN_SCORE, max_value=100,
+                                value=int(cfg["min_score"]))
+    if st.form_submit_button("Save settings"):
+        _c = _write_conn()
+        mt5_gold.save_settings(_c, risk_usd=risk, max_open=int(max_open), cooldown_min=int(cooldown),
+                               timeframes=tuple(tfs), min_score=int(min_score))
+        _c.commit()
+        _c.close()
+        st.success("Saved. The bot uses them from its next check, within a minute.")
+st.caption("Stop and target are set by each trade's setup (1.5 and 2.5 times gold's recent swing), not one fixed "
+           "distance, so they fit quiet and busy markets. The bot only ever trades a DEMO account.")
+if not acct.empty and not opened.empty:
+    sure = st.checkbox("I want to close every open demo trade now")
+    if st.button("Close all demo trades", disabled=not sure, type="secondary"):
+        _c = _write_conn()
+        mt5_gold.request(_c, "close_all")
+        _c.commit()
+        _c.close()
+        st.success("Asked the bot to close them. It does it on its next check, within a minute.")
 
 # Chart --------------------------------------------------------------------------------------------
 view = g.indicators(bars.assign(time=pd.to_datetime(bars["ts"], unit="s", utc=True)).set_index("time")).tail(150)
