@@ -286,7 +286,34 @@ fig.update_layout(height=420, margin=dict(l=10, r=10, t=10, b=10), xaxis_rangesl
 st.plotly_chart(fig, width="stretch")
 
 # Track record, events, news ----------------------------------------------------------------------
-t_track, t_events, t_news, t_all = st.tabs(["Track record", "Big events", "Gold news", "All timeframes"])
+t_track, t_tested, t_events, t_news, t_all = st.tabs(["Track record", "Tested on past gold", "Big events", "Gold news",
+                                                     "All timeframes"])
+
+with t_tested:
+    val = rows("SELECT * FROM gold_validation ORDER BY tf")
+    if val.empty:
+        st.caption("Not tested yet. Run `python gold_validate.py` on the computer with MetaTrader: it replays the advice "
+                   "over past gold, after costs, and shows here whether higher scores really win more.")
+    else:
+        st.caption("The same advice, stop, target and 4-loss pause, replayed over past gold candles using only what was "
+                   f"known at each moment, after costs, risking ${g.RISK_USD:,.0f} a trade. Past results don't promise "
+                   "future ones.")
+        out = []
+        for _, v in val.iterrows():
+            b = json.loads(v["bands"])
+            band = lambda x: "-" if not x["trades"] else f"{x['trades']} · {x['win_rate']:.0%} won · ${x['usd']:+,.0f}"
+            out.append({"timeframe": v["tf"], "verdict": v["verdict"], "trades": int(v["trades"]),
+                        "won": f"{v['win_rate']:.0%}", "demo $": round(v["usd"]), "worst drop $": round(v["max_dd_usd"]),
+                        "score 60-74": band(b["60-74"]), "score 75+": band(b["75+"]),
+                        "days": round((v["end"] - v["start"]) / 86400), "prices": v["source"], "why": v["reason"]})
+        out = pd.DataFrame(out)
+        out["timeframe"] = pd.Categorical(out["timeframe"], list(g.TIMEFRAMES), ordered=True)
+        st.dataframe(out.sort_values("timeframe"), hide_index=True, width="stretch")
+        if (val["source"] == "sim").any():
+            st.warning("Some rows were tested on SIMULATED prices, which prove nothing. Run it on real gold.")
+        st.caption("PASSES: made money after costs in both halves of the period. PASSES*: same, but 75+ scores were no "
+                   "better than 60-74. MIXED: lost in one half. LOSES: lost overall. TOO FEW: under 30 trades. Turn off "
+                   "timeframes that don't pass in Bot controls.")
 
 with t_track:
     conn = sqlite3.connect(f"file:{Path(DB).as_posix()}?mode=ro", uri=True)

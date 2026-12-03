@@ -237,4 +237,42 @@ def test_gold_page_renders_from_the_database(tmp_path, monkeypatch):
                            default_timeout=60).run()
     assert not at.exception
     assert any("Gold desk" in m.value for m in at.markdown)
-    assert [t.label for t in at.tabs] == ["Track record", "Big events", "Gold news", "All timeframes"]
+    assert [t.label for t in at.tabs] == ["Track record", "Tested on past gold", "Big events", "Gold news",
+                                          "All timeframes"]
+
+
+# -- validation on past gold -------------------------------------------------------------------------------------------
+def test_replay_never_looks_ahead():
+    import gold_validate as gv
+    df = g.SimGold(seed=3, end=pd.Timestamp("2026-12-01", tz="UTC")).candles("1h", 3000)
+    cut = 2200
+    changed = df.copy()
+    changed.iloc[cut:, :4] = changed.iloc[cut:, :4] * 0.7                 # rewrite the future
+    a, b = gv.replay(df, "1h", 2.0), gv.replay(changed, "1h", 2.0)
+    early = lambda t: t[t["i"] + g.HORIZON < cut][["i", "side", "score", "r"]].reset_index(drop=True)
+    assert len(early(a)) > 20
+    pd.testing.assert_frame_equal(early(a), early(b))
+
+
+def test_replay_scores_match_the_live_rules_and_take_one_trade_at_a_time():
+    import gold_validate as gv
+    df = g.SimGold(seed=4).candles("4h", 2500)
+    t = gv.replay(df, "4h", 2.0)
+    assert len(t) > 10 and (t["score"] >= g.MIN_SCORE).all()
+    assert t["i"].is_monotonic_increasing and t["i"].diff().dropna().min() >= 1
+
+
+def test_validation_verdicts_and_saving(tmp_path):
+    import gold_validate as gv
+    base = {"trades": 100, "usd": 500.0, "first_half_usd": 200.0, "second_half_usd": 300.0,
+            "bands": {"60-74": {"trades": 50, "avg_r": 0.2}, "75+": {"trades": 50, "avg_r": 0.3}}}
+    assert gv.verdict(base)[0] == "PASSES"
+    assert gv.verdict({**base, "trades": 12})[0] == "TOO FEW"
+    assert gv.verdict({**base, "usd": -50.0})[0] == "LOSES"
+    assert gv.verdict({**base, "first_half_usd": -10.0})[0] == "MIXED"
+    assert gv.verdict({**base, "bands": {"60-74": {"trades": 50, "avg_r": 0.4}, "75+": {"trades": 50, "avg_r": 0.1}}})[0] == "PASSES*"
+    db = str(tmp_path / "g.db")
+    gv.main(["--source", "sim", "--timeframes", "4h", "--bars", "1500", "--db", db])
+    c = g.connect(db)
+    tf, verdict_, src = c.execute("SELECT tf, verdict, source FROM gold_validation").fetchone()
+    assert tf == "4h" and src == "sim" and verdict_ in ("PASSES", "PASSES*", "MIXED", "LOSES", "TOO FEW")
