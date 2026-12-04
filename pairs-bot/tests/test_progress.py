@@ -203,3 +203,22 @@ def test_progress_page_renders(dbs, monkeypatch):
     assert [s.value for s in at.subheader] == ["The ladder", "Expected vs actual", "All bots together, demo money",
                                               "Changes and whether they helped"]
     assert any("Gold desk" in m.value and "pg-cell on" in m.value for m in at.markdown)
+
+
+def test_empty_db_paths_in_env_mean_the_defaults(monkeypatch, tmp_path):
+    # .env.example ships GOLD_DB_PATH= empty; that must mean gold.db, never "" (the current folder)
+    for k in ("GOLD_DB_PATH", "PAIRS_DB_PATH", "PROGRESS_DB_PATH"):
+        monkeypatch.setenv(k, "")
+    p = pg.paths()
+    assert p["gold"].endswith("gold.db") and p["pairs"].endswith("pairs_bot.db") and p["progress"].endswith("progress.db")
+    import gold_watch
+    assert gold_watch.db_path().endswith("gold.db")
+    from heartbeat import gold_seen, last_scan
+    monkeypatch.chdir(tmp_path)
+    assert gold_seen("") is None and last_scan("") is None and gold_seen(str(tmp_path)) is None
+
+
+def test_placeholder_alpaca_keys_mean_keyless_crypto_prices():
+    from watcher import real_keys
+    assert not real_keys("PK...", "...") and not real_keys("", "") and not real_keys("PKABC", "x")
+    assert real_keys("PKABCDEFGHIJ1234", "s3cr3tS3cr3tS3cr3t")

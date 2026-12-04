@@ -5,15 +5,16 @@
     python gold_watch.py --source sim     # offline, simulated prices
     python gold_watch.py --resume 1h      # resume a timeframe paused after 4 losses in a row
 
-With GOLD_SOURCE=mt5 in .env, prices come from MetaTrader 5 on this computer and each BUY or SELL is also placed on
-your MT5 DEMO account with its stop and target (see mt5_gold.py; real-money accounts are refused).
+With GOLD_SOURCE=oanda-demo in .env, each BUY or SELL is also placed on your OANDA practice (demo) account with its
+stop and target (see oanda_gold.py; works on Linux). With GOLD_SOURCE=mt5 the same happens on a MetaTrader 5 demo
+account on Windows (see mt5_gold.py). Real-money accounts are refused either way.
 
 Prices: spot gold (XAU/USD) when OANDA_TOKEN is in .env (a free OANDA practice account), else GLD from Alpaca
 when your Alpaca paper keys are in .env, else simulated. Alerts go to your phone through ntfy (NTFY_TOPIC in .env):
   - a new BUY or SELL scored 75 or more ("high confidence"; never "guaranteed")
   - a timeframe paused after 4 losses in a row, and when it resumes
   - a big US announcement (Fed, inflation, jobs) due within the hour
-Writes only to gold.db (GOLD_DB_PATH). Orders only ever go to an MT5 demo account. Not financial advice.
+Writes only to gold.db (GOLD_DB_PATH). Orders only ever go to a demo account. Not financial advice.
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ HERE = Path(__file__).resolve().parent
 
 
 def db_path() -> str:
-    return os.environ.get("GOLD_DB_PATH", str(HERE / "gold.db"))
+    return os.environ.get("GOLD_DB_PATH") or str(HERE / "gold.db")
 
 
 def _load_env() -> None:
@@ -55,6 +56,7 @@ class GoldDesk:
             mt5_gold.ensure_schema(conn)
             self.base_trade = trade if trade is not None else mt5_gold.trade_settings()
             self.trade = mt5_gold.load_settings(conn, self.base_trade)
+        self.broker = "OANDA" if getattr(source, "name", "") == "oanda" else "MT5"
         self.blocked: str | None = None          # set when MT5 is on a real-money account: no trading until restart
         self.notifier = notifier or Notifier(prefix="gold")
         self.timeframes = tuple(timeframes)
@@ -120,10 +122,10 @@ class GoldDesk:
             log.error("MT5 order not placed: %s", exc)
             if type(exc).__name__ == "NotDemoError":     # a real-money account: stop trading until restarted
                 self.blocked = str(exc)
-                return f"Gold desk stopped placing MT5 trades: {exc}"
+                return f"Gold desk stopped placing {self.broker} trades: {exc}"
             return None
         log.info("gold %s MT5: %s", advice.tf, what)
-        return f"Gold {advice.tf} MT5 demo: {what}." if what.startswith("opened") else None
+        return f"Gold {advice.tf} {self.broker} demo: {what}." if what.startswith("opened") else None
 
     def sync_trades(self, alerts: list[str]) -> None:
         import mt5_gold
@@ -135,7 +137,7 @@ class GoldDesk:
             alerts.append(f"Gold desk, close all: {what}.")
         try:
             for ticket, tf, profit in self.trader.sync(self.conn):
-                alerts.append(f"Gold {tf} MT5 demo trade closed: {'+' if profit >= 0 else '-'}${abs(profit):,.2f}.")
+                alerts.append(f"Gold {tf} {self.broker} demo trade closed: {'+' if profit >= 0 else '-'}${abs(profit):,.2f}.")
             t = getattr(self, "trade", {}) or {}
             on = bool(t.get("trade")) and not self.blocked
             self.trader.snapshot(self.conn, on, self.blocked or ("trading " + ", ".join(t.get("timeframes", ()))

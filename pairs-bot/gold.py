@@ -55,7 +55,7 @@ STOP_ATR, TARGET_ATR = 1.5, 2.5    # stop and target, in average candle ranges (
 HORIZON = 48                       # candles an advice has to play out
 MIN_CASES = 20                     # past cases needed before the track record counts
 RISK_USD = 100.0                   # demo dollars at risk per advice (1% of $10,000)
-SPREAD_BPS = {"oanda": 2.0, "alpaca": 1.5, "sim": 2.0, "mt5": 2.5}   # round-trip cost estimate per side, in basis points
+SPREAD_BPS = {"oanda": 2.0, "alpaca": 1.5, "sim": 2.0, "mt5": 2.5, "yahoo": 2.5}   # round-trip cost estimate per side, in basis points
 EVENT_WINDOW = {"5m": 60, "15m": 60, "1h": 120, "4h": 240, "1D": 720}  # minutes before a big event to stand aside
 
 
@@ -91,6 +91,47 @@ class OandaGold:
                                      headers={"Authorization": f"Bearer {self.token}"})
         with urllib.request.urlopen(req, timeout=20) as resp:
             return parse_oanda(json.loads(resp.read()))
+
+
+YAHOO_RANGE = {"5m": ("5m", "60d"), "15m": ("15m", "60d"), "1h": ("1h", "730d"), "4h": ("1h", "730d"),
+               "1D": ("1d", "10y")}
+
+
+def parse_yahoo(payload: dict, minutes: int, now: pd.Timestamp | None = None) -> pd.DataFrame:
+    """Yahoo chart JSON -> closed candles (UTC). 4-hour candles are built from 1-hour ones; the forming one is dropped."""
+    res = ((payload.get("chart") or {}).get("result") or [None])[0]
+    if not res or not res.get("timestamp"):
+        return pd.DataFrame(columns=["open", "high", "low", "close", "volume"])
+    q = res["indicators"]["quote"][0]
+    df = pd.DataFrame({k: q.get(k) for k in ("open", "high", "low", "close", "volume")},
+                      index=pd.to_datetime(res["timestamp"], unit="s", utc=True)).astype(float).dropna(
+        subset=["open", "high", "low", "close"])
+    df["volume"] = df["volume"].fillna(0.0)
+    df.index.name = "time"
+    if minutes == 240:
+        df = df.resample("4h", origin="epoch").agg({"open": "first", "high": "max", "low": "min", "close": "last",
+                                                    "volume": "sum"}).dropna(subset=["close"])
+    if minutes >= 1440:
+        df.index = df.index.normalize()
+    now = now or pd.Timestamp.now(tz="UTC")
+    if len(df) and df.index[-1] + pd.Timedelta(minutes=minutes) > now:
+        df = df.iloc[:-1]                                  # the candle still forming is never used
+    return df[~df.index.duplicated(keep="last")].sort_index()
+
+
+class YahooGold:
+    """Gold futures (GC=F, nearly 24 hours on weekdays) from Yahoo Finance. Free, no account, works from anywhere.
+    Futures sit a few dollars above spot gold, which doesn't matter for the signals. Advice only: no broker."""
+
+    name = "yahoo"
+    url = "https://query1.finance.yahoo.com/v8/finance/chart/GC=F"
+
+    def candles(self, tf: str, count: int = BARS) -> pd.DataFrame:
+        interval, rng = YAHOO_RANGE[tf]
+        req = urllib.request.Request(f"{self.url}?{urllib.parse.urlencode({'interval': interval, 'range': rng})}",
+                                     headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) trading-bot"})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return parse_yahoo(json.loads(resp.read()), TIMEFRAMES[tf]).tail(count)
 
 
 class AlpacaGold:
@@ -150,18 +191,24 @@ class SimGold:
 
 
 def source_from_env(env: dict | None = None):
-    """MetaTrader 5 when GOLD_SOURCE=mt5; else OANDA if OANDA_TOKEN is set, else Alpaca GLD, else simulated."""
+    """GOLD_SOURCE=mt5: MetaTrader 5 demo. oanda-demo: OANDA practice trading. Else OANDA prices if OANDA_TOKEN is set;
+    alpaca: GLD (US hours); sim: simulated; otherwise free gold futures prices from Yahoo (no account)."""
     import os
     env = env if env is not None else os.environ
     want = env.get("GOLD_SOURCE", "").lower()
     if want == "mt5":
         import mt5_gold
         return mt5_gold.from_env(env)
+    if want == "oanda-demo":                       # Linux-friendly: prices and demo trades on an OANDA practice account
+        import oanda_gold
+        return oanda_gold.from_env(env)
     if want in ("", "oanda") and env.get("OANDA_TOKEN"):
         return OandaGold(env["OANDA_TOKEN"], env.get("OANDA_ENV", "practice"))
-    if want in ("", "alpaca") and env.get("ALPACA_API_KEY") and env.get("ALPACA_SECRET_KEY"):
+    if want == "alpaca" and env.get("ALPACA_API_KEY") and env.get("ALPACA_SECRET_KEY"):
         return AlpacaGold(env["ALPACA_API_KEY"], env["ALPACA_SECRET_KEY"], env.get("ALPACA_DATA_FEED", "iex"))
-    return SimGold()
+    if want == "sim":
+        return SimGold()
+    return YahooGold()                             # free, no account, works from Rwanda: the default
 
 
 # ---------------------------------------------------------------------------

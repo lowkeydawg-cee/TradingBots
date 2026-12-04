@@ -157,7 +157,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Connect the trading bot to Jarvis")
     ap.add_argument("--jarvis", help="your Jarvis folder (the one with config.yaml)")
     ap.add_argument("--ssh", help="the bot runs on a server: user@host for SSH (e.g. bot@pairs-server)")
-    ap.add_argument("--db", default=os.environ.get("PAIRS_DB_PATH", str(HERE / "pairs_bot.db")))
+    ap.add_argument("--db", default=os.environ.get("PAIRS_DB_PATH") or str(HERE / "pairs_bot.db"))
     ap.add_argument("--demo", action="store_true", help="no bot data yet: fill the database with a simulated run")
     ap.add_argument("--dry-run", action="store_true", help="test only, don't change config.yaml")
     args = ap.parse_args(argv)

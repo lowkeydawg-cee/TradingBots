@@ -34,7 +34,7 @@ if _password and not st.session_state.get("authed"):
     st.stop()
 
 HERE = Path(__file__).resolve().parents[1]
-DB = os.environ.get("GOLD_DB_PATH", str(HERE / "gold.db"))
+DB = os.environ.get("GOLD_DB_PATH") or str(HERE / "gold.db")
 
 st.markdown("""
 <style>
@@ -72,7 +72,7 @@ def rows(sql: str, params: tuple = ()) -> pd.DataFrame:
 
 beat = rows("SELECT ts, source FROM gold_heartbeat WHERE id = 1")
 source = beat["source"].iat[0] if not beat.empty else "none"
-SOURCE_NAME = {"oanda": "spot gold XAU/USD (OANDA)", "alpaca": "GLD gold fund (Alpaca, US hours)",
+SOURCE_NAME = {"oanda": "spot gold XAU/USD (OANDA)", "yahoo": "gold futures GC=F (Yahoo, free, advice only)", "alpaca": "GLD gold fund (Alpaca, US hours)",
                "mt5": "XAUUSD from your MetaTrader 5 demo account",
                "sim": "SIMULATED prices", "none": "no prices yet"}
 updated = f"updated {time.strftime('%d %b %H:%M', time.localtime(beat['ts'].iat[0]))}" if not beat.empty else "not started"
@@ -138,7 +138,7 @@ mkt = g.market_read(bars.assign(time=pd.to_datetime(bars["ts"], unit="s", utc=Tr
 acct = rows("SELECT * FROM gold_account WHERE id = 1")
 if not acct.empty and pd.notna(acct["spread"].iat[0]):
     spread = float(acct["spread"].iat[0])
-    spread_note = "live from MetaTrader"
+    spread_note = f"live from {acct['company'].iat[0] or 'the broker'}"
 else:
     spread = 2 * g.SPREAD_BPS.get(source, 2.0) / 1e4 * last
     spread_note = "estimate"
@@ -172,13 +172,14 @@ if paused and st.button(f"Resume {tf} now"):
     conn.close()
     st.success(f"{tf} resumes on the next pass of the gold desk.")
 
-# MetaTrader demo account ---------------------------------------------------------------------------
-st.markdown("#### MetaTrader demo account")
+# Demo trading account ---------------------------------------------------------------------------
+st.markdown("#### Demo trading account")
 trades = rows("SELECT * FROM gold_trades ORDER BY opened_ts DESC")
 opened = trades[trades["status"] == "open"] if not trades.empty else trades
 if acct.empty:
-    st.caption("Not connected. To place demo trades: install MetaTrader 5, open a DEMO account, turn on Algo Trading, "
-               "set GOLD_SOURCE=mt5 in .env and restart start-trading.bat. Real-money accounts are always refused.")
+    st.caption("Not connected. To place demo trades on Linux: open a free OANDA practice account, put its token in "
+               "OANDA_TOKEN and set GOLD_SOURCE=oanda-demo in .env, then restart the bots. On Windows you can use a "
+               "MetaTrader 5 demo account instead (GOLD_SOURCE=mt5). Real-money accounts are always refused.")
 else:
     ac = acct.iloc[0]
     cur = ac["currency"] or "USD"
@@ -188,9 +189,9 @@ else:
     today = mt5_gold.today_profit(_ro)
     _ro.close()
     if not int(ac["demo"]):
-        st.error("This MetaTrader account is NOT a demo account, so the bot is not trading. Log in to a demo account.")
+        st.error("This account is NOT a demo account, so the bot is not trading. Use a demo (practice) account.")
     if time.time() - float(ac["ts"]) > 15 * 60:
-        st.warning("These account numbers are over 15 minutes old: is MetaTrader open and gold_watch.py running?")
+        st.warning("These account numbers are over 15 minutes old: is gold_watch.py running (and MetaTrader open, if you use it)?")
     a1, a2, a3, a4 = st.columns(4)
     a1.metric("Balance", f"{ac['balance']:,.2f} {cur}")
     a2.metric("Equity", f"{ac['equity']:,.2f} {cur}", f"{ac['profit']:+,.2f} open")
@@ -241,9 +242,9 @@ with b2:
     mt5_live = (not acct.empty and int(acct["demo"].iat[0]) == 1 and time.time() - float(acct["ts"].iat[0]) < 15 * 60)
     state_txt = ("Stopped: advice only, no new trades" if not running else
                  "Running, placing demo trades" if mt5_live else
-                 "On, but MetaTrader isn't connected, so no trades are placed: advice only")
+                 "On, but no demo account is connected, so no trades are placed: advice only")
     st.markdown(f"**Engine: {state_txt}.** "
-                "Stopping never closes open trades; their stop and target stay in MetaTrader.")
+                "Stopping never closes open trades; their stop and target stay with the broker.")
 with st.form("gold_settings"):
     f1, f2, f3 = st.columns(3)
     risk = f1.number_input("Dollars lost if a trade hits its stop", min_value=1.0, max_value=1_000.0,
@@ -299,7 +300,7 @@ t_track, t_tested, t_events, t_news, t_all = st.tabs(["Track record", "Tested on
 with t_tested:
     val = rows("SELECT * FROM gold_validation ORDER BY tf")
     if val.empty:
-        st.caption("Not tested yet. Run `python gold_validate.py` on the computer with MetaTrader: it replays the advice "
+        st.caption("Not tested yet. Run `python gold_validate.py` on the computer that runs the bots: it replays the advice "
                    "over past gold, after costs, and shows here whether higher scores really win more.")
     else:
         st.caption("The same advice, stop, target and 4-loss pause, replayed over past gold candles using only what was "

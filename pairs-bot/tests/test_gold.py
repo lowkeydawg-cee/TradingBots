@@ -43,7 +43,8 @@ def test_oanda_candles_skip_the_one_still_forming():
 
 
 def test_source_falls_back_to_simulated_without_keys():
-    assert g.source_from_env({}).name == "sim"
+    assert g.source_from_env({}).name == "yahoo"              # free, no account: the default
+    assert g.source_from_env({"GOLD_SOURCE": "sim"}).name == "sim"
     assert g.source_from_env({"OANDA_TOKEN": "x"}).name == "oanda"
 
 
@@ -239,7 +240,7 @@ def test_gold_page_renders_from_the_database(tmp_path, monkeypatch):
     assert any("Gold desk" in m.value for m in at.markdown)
     assert [t.label for t in at.tabs] == ["Track record", "Tested on past gold", "Big events", "Gold news",
                                           "All timeframes"]
-    assert any("MetaTrader isn't connected" in m.value for m in at.markdown)      # no MT5: never claims to trade
+    assert any("no demo account is connected" in m.value for m in at.markdown)  # no broker: never claims to trade
 
 
 # -- validation on past gold -------------------------------------------------------------------------------------------
@@ -277,3 +278,18 @@ def test_validation_verdicts_and_saving(tmp_path):
     c = g.connect(db)
     tf, verdict_, src = c.execute("SELECT tf, verdict, source FROM gold_validation").fetchone()
     assert tf == "4h" and src == "sim" and verdict_ in ("PASSES", "PASSES*", "MIXED", "LOSES", "TOO FEW")
+
+
+def test_yahoo_candles_drop_the_forming_one_and_build_four_hour_candles():
+    start = pd.Timestamp("2026-12-03 00:00", tz="UTC")
+    ts = [int((start + pd.Timedelta(hours=h)).timestamp()) for h in range(9)]       # 00:00 ... 08:00
+    payload = {"chart": {"result": [{"timestamp": ts, "indicators": {"quote": [{
+        "open": [float(h) for h in range(9)], "high": [h + 0.5 for h in range(9)], "low": [h - 0.5 for h in range(9)],
+        "close": [h + 0.2 for h in range(8)] + [None], "volume": [10] * 9}]}}]}}
+    now = pd.Timestamp("2026-12-03 08:30", tz="UTC")
+    one = g.parse_yahoo(payload, 60, now)
+    assert len(one) == 8 and one.index[-1] == pd.Timestamp("2026-12-03 07:00", tz="UTC")   # 08:00 has no close
+    four = g.parse_yahoo(payload, 240, now)
+    assert list(four.index) == [pd.Timestamp("2026-12-03 00:00", tz="UTC"), pd.Timestamp("2026-12-03 04:00", tz="UTC")]
+    assert four["open"].iat[0] == 0 and four["close"].iat[0] == pytest.approx(3.2) and four["high"].iat[1] == 7.5
+    assert g.parse_yahoo({"chart": {"result": None}}, 60).empty

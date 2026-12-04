@@ -165,7 +165,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.source != "auto":
         env["GOLD_SOURCE"] = args.source
     source = g.SimGold() if env.get("GOLD_SOURCE") == "sim" else g.source_from_env(env)
-    conn = g.connect(args.db or os.environ.get("GOLD_DB_PATH", str(HERE / "gold.db")))
+    conn = g.connect(args.db or os.environ.get("GOLD_DB_PATH") or str(HERE / "gold.db"))
     cost = g.SPREAD_BPS.get(source.name, 2.0)
     print(f"Gold validation on {source.name} prices, costs {cost} bps a side, ${g.RISK_USD:,.0f} risk a trade (demo).")
     for tf in [t.strip() for t in args.timeframes.split(",") if t.strip() in g.TIMEFRAMES]:

@@ -302,6 +302,12 @@ class SimSource:
         return self.markets[0].last[0]
 
 
+def real_keys(key: str, secret: str) -> bool:
+    """False for empty keys or the .env.example placeholders (PK..., ...): Alpaca rejects those, while crypto prices
+    work with no keys at all."""
+    return bool(key and secret) and "..." not in key + secret and len(key) >= 10 and len(secret) >= 10
+
+
 class AlpacaSource:
     """Stocks and funds from Alpaca's stock feed (US hours), crypto from its crypto feed (24/7)."""
 
@@ -316,7 +322,7 @@ class AlpacaSource:
         if self.stock_sectors:                         # stock prices and the market clock need keys
             self._data = StockHistoricalDataClient(cfg.api_key, cfg.secret_key)
             self._trading = TradingClient(cfg.api_key, cfg.secret_key, paper=True)
-        keys = (cfg.api_key, cfg.secret_key) if cfg.api_key and cfg.secret_key else (None, None)
+        keys = (cfg.api_key, cfg.secret_key) if real_keys(cfg.api_key, cfg.secret_key) else (None, None)
         self._crypto = CryptoHistoricalDataClient(*keys)  # crypto prices work without keys
         self._feed = DataFeed.IEX if cfg.data_feed == "iex" else DataFeed.SIP
         self.stocks_open = False

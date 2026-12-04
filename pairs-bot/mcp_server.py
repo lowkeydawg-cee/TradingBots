@@ -47,7 +47,7 @@ GRADE_SQL = "CASE grade WHEN 'STRONG' THEN 0 WHEN 'RISKY' THEN 1 WHEN 'AVOID' TH
 
 
 def db_path() -> str:
-    return os.environ.get("PAIRS_DB_PATH", str(Path(__file__).with_name("pairs_bot.db")))
+    return os.environ.get("PAIRS_DB_PATH") or str(Path(__file__).with_name("pairs_bot.db"))
 
 
 def _rows(sql: str, params: tuple = (), path: str | None = None) -> list[tuple]:

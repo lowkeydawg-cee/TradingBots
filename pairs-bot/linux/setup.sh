@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# One-time setup on an Ubuntu laptop or PC: runs every bot in the background, restarts them if they crash,
+# starts them again after a reboot, and (if you say yes) stops the laptop from sleeping.
+#
+#   cd ~/TradingBots/pairs-bot && bash linux/setup.sh
+#
+# Safe to run again (after a git pull, say): it keeps your .env and just refreshes everything else.
+# Demo money only. Nothing here sends a real-money order.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+APP=$(pwd)
+UNITS="$HOME/.config/systemd/user"
+
+echo "==> 1/5 Python packages"
+if ! python3 -m venv --help >/dev/null 2>&1 || ! python3 -c "import ensurepip" 2>/dev/null; then
+  echo "    installing python3-venv (asks for your password)"
+  sudo apt-get install -y -qq python3-venv python3-pip
+fi
+[ -x .venv/bin/python ] || python3 -m venv .venv
+.venv/bin/python -m pip install -q --upgrade pip
+.venv/bin/python -m pip install -q -r requirements-dev.txt     # the bots plus the test tools
+
+echo "==> 2/5 Settings (.env)"
+if [ ! -f .env ]; then
+  cp .env.example .env
+  echo "    created .env from .env.example: add your keys to it (see the steps at the end)"
+fi
+chmod 600 .env
+
+echo "==> 3/5 Background services"
+WATCH_ARGS="--source alpaca"
+grep -Eq '^ALPACA_API_KEY=[A-Za-z0-9]{10,}' .env || WATCH_ARGS="--source alpaca --universe crypto"
+mkdir -p "$UNITS"
+unit() {   # name, description, command
+  cat > "$UNITS/$1.service" <<UNIT
+[Unit]
+Description=$2
+After=network-online.target
+
+[Service]
+WorkingDirectory=$APP
+ExecStart=$3
+Restart=always
+RestartSec=30
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=default.target
+UNIT
+}
+unit trading-watcher   "Trading watcher (demo shadow trades)"  "$APP/.venv/bin/python watcher.py $WATCH_ARGS"
+unit gold-desk         "Gold desk"                             "$APP/.venv/bin/python gold_watch.py"
+unit trading-heartbeat "Trading heartbeat (phone alerts)"      "$APP/.venv/bin/python heartbeat.py"
+unit trading-dashboard "Trading dashboard on port 8501"        "$APP/.venv/bin/python -m streamlit run app.py --server.port 8501 --server.headless true"
+systemctl --user daemon-reload
+systemctl --user enable --now trading-watcher gold-desk trading-heartbeat trading-dashboard
+systemctl --user restart trading-watcher gold-desk trading-heartbeat trading-dashboard
+# keep running after you log out, and start at boot before you log in
+loginctl enable-linger "$USER" 2>/dev/null || sudo loginctl enable-linger "$USER"
+
+echo "==> 4/5 Keep the laptop awake"
+read -rp "    Stop this laptop from sleeping, also with the lid closed while plugged in? [y/N] " AWAKE
+if [[ "${AWAKE,,}" == y* ]]; then
+  sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target >/dev/null
+  sudo mkdir -p /etc/systemd/logind.conf.d
+  printf '[Login]\nHandleLidSwitch=ignore\nHandleLidSwitchExternalPower=ignore\nHandleLidSwitchDocked=ignore\n' |
+    sudo tee /etc/systemd/logind.conf.d/trading-bots.conf >/dev/null
+  echo "    sleep is off; the lid setting takes effect after the next restart"
+  echo "    (undo: sudo systemctl unmask sleep.target suspend.target hibernate.target hybrid-sleep.target"
+  echo "           and sudo rm /etc/systemd/logind.conf.d/trading-bots.conf)"
+else
+  echo "    skipped: Settings > Power > Automatic Suspend > Off does the same by hand"
+fi
+
+echo "==> 5/5 Done"
+systemctl --user --no-pager --plain list-units 'trading-*' 'gold-desk*' | head -8
+cat <<MSG
+
+Running now, and again after every restart:
+  Progress page:  http://localhost:8501/Progress   (on your phone: http://$(hostname):8501/Progress with Tailscale on)
+  Restart all:    bash linux/start-trading.sh      Stop all: bash linux/stop-trading.sh
+  Live log:       journalctl --user -u gold-desk -f
+
+Next: bash linux/set-keys.sh puts all your keys in .env in one go. They are:
+  OANDA_TOKEN=...            free OANDA practice account > Manage API Access
+  GOLD_SOURCE=oanda-demo     the gold desk then places demo trades on that practice account
+  NTFY_TOPIC=...             your phone alerts
+  DASHBOARD_PASSWORD=...     before opening the dashboard on your phone
+  HEALTHCHECK_URL=...        healthchecks.io: an alert when the laptop itself is down
+MSG
