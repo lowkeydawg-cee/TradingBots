@@ -2,6 +2,8 @@
 
     python backtest.py --source sim --bars 20000                       # offline demo
     python backtest.py --source alpaca --start 2026-04-01 --end 2026-10-01   # real history (keys in .env)
+    python backtest.py --source alpaca --pair BTC/USD ETH/USD --timeframe 240 --start 2023-12-01 --end 2026-12-01
+                                                                             # crypto, 4-hour bars, no keys needed
     python backtest.py --source csv --csv data/my_bars.csv             # your own data
 
 What it answers
@@ -387,24 +389,48 @@ def load_csv(path: str | Path, cfg: Settings) -> pd.DataFrame:
     return df[[cfg.symbol_a, cfg.symbol_b]].sort_index()
 
 
-def fetch_alpaca(cfg: Settings, start: str, end: str, cache_dir: str | Path = "data") -> pd.DataFrame:
-    """Download split- and dividend-adjusted bars from Alpaca once, then reuse the cached CSV."""
-    cache = Path(cache_dir) / f"{cfg.symbol_a}_{cfg.symbol_b}_{cfg.timeframe_minutes}m_{start}_{end}_{cfg.data_feed}.csv"
-    if cache.exists():
-        return load_csv(cache, cfg)
-    from alpaca.data.enums import Adjustment, DataFeed
-    from alpaca.data.historical import StockHistoricalDataClient
-    from alpaca.data.requests import StockBarsRequest
+def alpaca_timeframe(minutes: int):
+    """Alpaca's TimeFrame for a bar size: minutes up to 59, whole hours up to 23, or one day."""
     from alpaca.data.timeframe import TimeFrame, TimeFrameUnit
 
-    client = StockHistoricalDataClient(cfg.api_key, cfg.secret_key)
-    req = StockBarsRequest(symbol_or_symbols=[cfg.symbol_a, cfg.symbol_b],
-                           timeframe=TimeFrame(cfg.timeframe_minutes, TimeFrameUnit.Minute),
-                           start=datetime.fromisoformat(start).replace(tzinfo=timezone.utc),
-                           end=datetime.fromisoformat(end).replace(tzinfo=timezone.utc),
-                           adjustment=Adjustment.ALL,
-                           feed=DataFeed.IEX if cfg.data_feed == "iex" else DataFeed.SIP)
-    df = client.get_stock_bars(req).df                      # the SDK follows pagination for us
+    if minutes < 60:
+        return TimeFrame(minutes, TimeFrameUnit.Minute)
+    if minutes < 1440 and minutes % 60 == 0:
+        return TimeFrame(minutes // 60, TimeFrameUnit.Hour)
+    if minutes == 1440:
+        return TimeFrame(1, TimeFrameUnit.Day)
+    raise ValueError(f"{minutes}-minute bars: use up to 59 minutes, whole hours (60, 240...) or one day (1440)")
+
+
+def fetch_alpaca(cfg: Settings, start: str, end: str, cache_dir: str | Path = "data") -> pd.DataFrame:
+    """Download bars from Alpaca once, then reuse the cached CSV.
+
+    Stocks: split- and dividend-adjusted, needs keys. Crypto pairs (symbols like BTC/USD): no keys needed.
+    """
+    crypto = "/" in cfg.symbol_a or "/" in cfg.symbol_b
+    safe = lambda s: s.replace("/", "-")
+    cache = Path(cache_dir) / (f"{safe(cfg.symbol_a)}_{safe(cfg.symbol_b)}_{cfg.timeframe_minutes}m_{start}_{end}_"
+                               f"{'crypto' if crypto else cfg.data_feed}.csv")
+    if cache.exists():
+        return load_csv(cache, cfg)
+    when = dict(timeframe=alpaca_timeframe(cfg.timeframe_minutes),
+                start=datetime.fromisoformat(start).replace(tzinfo=timezone.utc),
+                end=datetime.fromisoformat(end).replace(tzinfo=timezone.utc))
+    if crypto:
+        from alpaca.data.historical import CryptoHistoricalDataClient
+        from alpaca.data.requests import CryptoBarsRequest
+
+        df = CryptoHistoricalDataClient().get_crypto_bars(
+            CryptoBarsRequest(symbol_or_symbols=[cfg.symbol_a, cfg.symbol_b], **when)).df
+    else:
+        from alpaca.data.enums import Adjustment, DataFeed
+        from alpaca.data.historical import StockHistoricalDataClient
+        from alpaca.data.requests import StockBarsRequest
+
+        client = StockHistoricalDataClient(cfg.api_key, cfg.secret_key)
+        df = client.get_stock_bars(StockBarsRequest(
+            symbol_or_symbols=[cfg.symbol_a, cfg.symbol_b], adjustment=Adjustment.ALL,
+            feed=DataFeed.IEX if cfg.data_feed == "iex" else DataFeed.SIP, **when)).df   # the SDK follows pagination
     if df.empty:
         raise ValueError("Alpaca returned no bars for that period")
     closes = df["close"].unstack(level="symbol")[[cfg.symbol_a, cfg.symbol_b]].dropna()
@@ -533,7 +559,8 @@ def main(argv: list[str] | None = None) -> dict[str, object]:
         overrides["hedge_method"] = args.hedge
     if args.leg_notional:
         overrides.setdefault("max_gross_exposure", max(10_000.0, 5 * args.leg_notional))
-    cfg = load_settings(mode="alpaca" if args.source == "alpaca" else "sim", **overrides)
+    crypto = any("/" in sym for sym in (args.pair or []))         # crypto trades around the clock, no keys needed
+    cfg = load_settings(mode="alpaca" if args.source == "alpaca" and not crypto else "sim", **overrides)
 
     if args.source == "csv":
         if not args.csv:
@@ -556,7 +583,7 @@ def main(argv: list[str] | None = None) -> dict[str, object]:
             spread_bps = measured
     costs = Costs(spread_bps=spread_bps, borrow_rate_annual=args.borrow_rate)
     result = run_backtest(closes, cfg, costs, fill=args.fill, starting_equity=args.equity,
-                          all_hours=args.all_hours or args.source == "sim",
+                          all_hours=args.all_hours or args.source == "sim" or crypto,
                           blackout=Blackout(args.blackout) if args.blackout else None)
     report = write_report(result, cfg, args.out)
     summary = result.summary()

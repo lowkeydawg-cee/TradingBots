@@ -92,3 +92,33 @@ def test_load_csv(cfg, closes, tmp_path):
     pd.testing.assert_frame_equal(back, closes, check_freq=False, check_index_type=False)
     with pytest.raises(ValueError, match="no column"):
         load_csv(path, cfg(symbol_a="XOM", symbol_b="CVX"))
+
+
+def test_alpaca_bar_sizes_include_four_hours():
+    from backtest import alpaca_timeframe
+    assert [str(alpaca_timeframe(m)) for m in (15, 60, 240, 1440)] == ["15Min", "1Hour", "4Hour", "1Day"]
+    with pytest.raises(ValueError):
+        alpaca_timeframe(90)
+
+
+def test_crypto_pairs_download_without_keys(cfg, tmp_path, monkeypatch):
+    import alpaca.data.historical as hist
+    import backtest
+
+    seen = {}
+
+    class FakeCrypto:
+        def __init__(self, *args, **kwargs):
+            seen["keys"] = bool(args or kwargs)                   # crypto prices need no keys
+
+        def get_crypto_bars(self, req):
+            seen["tf"] = str(req.timeframe)
+            idx = pd.MultiIndex.from_product([["BTC/USD", "ETH/USD"], pd.date_range("2024-01-01", periods=3, freq="4h",
+                                                                                    tz="UTC")], names=["symbol", "timestamp"])
+            return type("Bars", (), {"df": pd.DataFrame({"close": [1.0, 2, 3, 4, 5, 6]}, index=idx)})()
+
+    monkeypatch.setattr(hist, "CryptoHistoricalDataClient", FakeCrypto)
+    c = cfg(symbol_a="BTC/USD", symbol_b="ETH/USD", timeframe_minutes=240)
+    closes = backtest.fetch_alpaca(c, "2024-01-01", "2024-01-02", cache_dir=tmp_path)
+    assert seen == {"keys": False, "tf": "4Hour"} and list(closes.columns) == ["BTC/USD", "ETH/USD"] and len(closes) == 3
+    assert backtest.fetch_alpaca(c, "2024-01-01", "2024-01-02", cache_dir=tmp_path).equals(closes)   # cached CSV

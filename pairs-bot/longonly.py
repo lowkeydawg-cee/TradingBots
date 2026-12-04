@@ -41,7 +41,7 @@ import numpy as np
 import pandas as pd
 
 from backtest import Costs
-from governance import BARS_PER_DAY, START_EQUITY, STOPPED, Position, Sleeve
+from governance import BARS_PER_DAY, REST_DAYS, START_EQUITY, STOPPED, Position, Sleeve
 from scanner import ALL_SECTORS, CRYPTO_SYMBOLS, MARKET_OF
 
 STRATEGIES = ("trend", "dip", "breakout", "hold")
@@ -330,8 +330,10 @@ def simulate(bars: pd.DataFrame, strategy: str, symbols: list[str] | None = None
                 buy = sum(costs[s].order_cost(qty, px, "buy"))
                 trades[s] = LongTrade(strategy, s, t, px, qty, why, costs=buy, regime=reg)
                 sleeve.positions[s] = Position(s, qty, px, px, cost_in=buy, last=px, regime=reg)
-        # 2. mark to market and read the risk state
+        # 2. mark to market and read the risk state (a paused sleeve with nothing open restarts after REST_DAYS)
         state = sleeve.mark(last_px)
+        if not is_hold and not pending and sleeve.rest_and_restart(t.timestamp()):
+            state = sleeve.state()
         if state == "stopped" and not is_hold:
             for s in list(sleeve.positions):
                 if s not in pending:
@@ -439,6 +441,8 @@ def metrics(res: SimResult) -> dict:
         "costs": sum(t.costs for t in res.trades),
         "by regime": by_regime,
         "days stopped": float((res.states == "stopped").sum()) / BARS_PER_DAY,
+        # defense (10%+ below the high) or stopped: no new buys. Flat in defense, a sleeve can't recover, so it sits out
+        "days no buys": float(res.states.isin(["defense", "stopped"]).sum()) / BARS_PER_DAY,
     }
 
 
@@ -516,15 +520,19 @@ def _validation_md(results: dict, bars: pd.DataFrame, idx, periods, windows: int
     for strat, r in results.items():
         lines.append(f"| {strat} | " + " | ".join(_pct(r[n]["return"]) for n, _, _ in periods)
                      + f" | {_pct(r['full']['return'])} | {r['full']['max drawdown']:.1%} | {r['full']['trades']} |")
+    lines += ["", "Each period starts fresh with its own demo account. The whole test is one continuous account: once a "
+                  "strategy falls 10% from its high it makes no new buys (the risk layer) until it has held nothing for "
+                  f"{REST_DAYS} days, then restarts at half size. So its whole-test result can differ a lot from the "
+                  "three periods added up. 'Days with no new buys' below shows how long it sat out."]
     lines += ["", "## Whole test, in detail", "",
-              "| strategy | net | Sharpe | won | profit factor | time invested | turnover | losing streak | costs | days stopped |",
+              "| strategy | net | Sharpe | won | profit factor | time invested | turnover | losing streak | costs | days with no new buys |",
               "|---|---|---|---|---|---|---|---|---|---|"]
     for strat, r in results.items():
         f = r["full"]
         pf = "∞" if f["profit factor"] == math.inf else f"{f['profit factor']:.2f}"
         lines.append(f"| {strat} | {_usd(f['net'])} | {f['sharpe']:.2f} | {f['win rate']:.0%} | {pf} | "
                      f"{f['time invested']:.0%} | {f['turnover']:.1f}x | {f['losing streak']} | {_usd(f['costs'])} | "
-                     f"{f['days stopped']:.0f} |")
+                     f"{f['days no buys']:.0f} |")
     lines += ["", "## Stress tests (net over the whole test)", "",
               "| strategy | as tested | costs x1.5 | slower averages (+20%) | faster averages (-20%) | "
               f"walk-forward: beat hold in |", "|---|---|---|---|---|---|"]
@@ -586,6 +594,10 @@ class LongBook:
         for strat, peak, stopped in await self._rows("SELECT strategy, peak, stopped FROM long_sleeves"):
             if strat in self.sleeves:
                 self.sleeves[strat].peak, self.sleeves[strat].stopped = float(peak), bool(stopped)
+        for strat, ts in await self._rows("SELECT strategy, MAX(closed_at) FROM long_trades GROUP BY strategy"):
+            sl = self.sleeves.get(strat)
+            if sl is not None and ts is not None and not sl.positions and sl.state() in ("defense", "stopped"):
+                sl.flat_since = float(ts)                # paused and flat since its last sale
         for sym, ts in await self._rows("SELECT symbol, MAX(ts) FROM long_decisions GROUP BY symbol"):
             self.last_bar[sym] = float(ts)
         for strat, sym, ts in await self._rows("SELECT strategy, symbol, MAX(closed_at) FROM long_trades "
@@ -644,8 +656,11 @@ class LongBook:
             s = self.hist[sym].dropna()
             if len(s):
                 prices[sym], seen[sym] = float(s.iloc[-1]), s.index[-1].timestamp()
-        for sl in self.sleeves.values():
+        now = max(seen.values())
+        for strat, sl in self.sleeves.items():
             sl.mark(prices)
+            if strat != "hold" and sl.rest_and_restart(now):
+                events.append(f"{strat} restarted at half size after {REST_DAYS} days paused with nothing open")
         # a stopped sleeve sells everything it can
         for strat, sl in self.sleeves.items():
             if strat != "hold" and sl.state() == "stopped":
