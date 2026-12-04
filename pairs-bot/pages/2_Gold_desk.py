@@ -238,7 +238,11 @@ with b1:
         _c.close()
         st.rerun()
 with b2:
-    st.markdown(f"**Engine: {'Running, placing demo trades' if running else 'Stopped: advice only, no new trades'}.** "
+    mt5_live = (not acct.empty and int(acct["demo"].iat[0]) == 1 and time.time() - float(acct["ts"].iat[0]) < 15 * 60)
+    state_txt = ("Stopped: advice only, no new trades" if not running else
+                 "Running, placing demo trades" if mt5_live else
+                 "On, but MetaTrader isn't connected, so no trades are placed: advice only")
+    st.markdown(f"**Engine: {state_txt}.** "
                 "Stopping never closes open trades; their stop and target stay in MetaTrader.")
 with st.form("gold_settings"):
     f1, f2, f3 = st.columns(3)

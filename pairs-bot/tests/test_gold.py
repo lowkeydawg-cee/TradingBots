@@ -239,6 +239,7 @@ def test_gold_page_renders_from_the_database(tmp_path, monkeypatch):
     assert any("Gold desk" in m.value for m in at.markdown)
     assert [t.label for t in at.tabs] == ["Track record", "Tested on past gold", "Big events", "Gold news",
                                           "All timeframes"]
+    assert any("MetaTrader isn't connected" in m.value for m in at.markdown)      # no MT5: never claims to trade
 
 
 # -- validation on past gold -------------------------------------------------------------------------------------------
