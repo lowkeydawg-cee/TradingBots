@@ -43,8 +43,8 @@ def gold_sql(env, sql, rows):
     c.close()
 
 
-def validation(env, win_rate=0.55, usd=2000.0, trades=60, source="mt5"):
-    v = {"tf": "1h", "source": source, "ts": NOW - 200 * DAY, "start": 0, "end": 1, "candles": 9000, "trades": trades,
+def validation(env, win_rate=0.55, usd=2000.0, trades=60, source="mt5", tf="1h"):
+    v = {"tf": tf, "source": source, "ts": NOW - 200 * DAY, "start": 0, "end": 1, "candles": 9000, "trades": trades,
          "win_rate": win_rate, "avg_r": 0.3, "usd": usd, "max_dd_usd": 400, "first_half_usd": usd / 2,
          "second_half_usd": usd / 2, "bands": {}, "verdict": "PASSES", "reason": ""}
     c = sqlite3.connect(env["GOLD_DB_PATH"])
@@ -53,8 +53,8 @@ def validation(env, win_rate=0.55, usd=2000.0, trades=60, source="mt5"):
     c.close()
 
 
-def advice(env, n, start, step_days, wins_every=2, win=150.0, loss=-100.0):
-    rows = [(start + i * step_days * DAY, "1h", "mt5", "BUY", 70, "won" if i % wins_every == 0 else "lost",
+def advice(env, n, start, step_days, wins_every=2, win=150.0, loss=-100.0, tf="1h"):
+    rows = [(start + i * step_days * DAY, tf, "mt5", "BUY", 70, "won" if i % wins_every == 0 else "lost",
              win if i % wins_every == 0 else loss, start + i * step_days * DAY) for i in range(n)]
     gold_sql(env, "INSERT INTO gold_advice (ts, tf, source, action, score, result, usd, closed_ts) "
                   "VALUES (?,?,?,?,?,?,?,?)", rows)
@@ -129,7 +129,19 @@ def test_metatrader_trades_replace_paper_advice_once_there_are_any(dbs):
     gold_sql(dbs, "INSERT INTO gold_trades (ticket, tf, side, status, profit, closed_ts) VALUES (?,?,?,?,?,?)",
              [(1, "1h", "BUY", "closed", 42.0, NOW - DAY)])
     t = by_key(dbs)["gold"].trades
-    assert t.source == "MetaTrader demo trades" and t.usd == [42.0]
+    assert t.source == "demo account trades" and t.usd == [42.0]
+
+
+def test_only_gold_timeframes_that_passed_their_test_count_on_the_ladder(dbs):
+    validation(dbs, tf="1D", source="yahoo")                       # daily made money on past prices
+    validation(dbs, tf="5m", source="yahoo", usd=-6952.0)          # 5-minute lost: information only
+    alive(dbs)
+    advice(dbs, 12, NOW - 20 * DAY, 1, tf="5m", wins_every=99)     # losing 5m advice must not count
+    gold = by_key(dbs)["gold"]
+    assert gold.trades.n == 0 and gold.step == 2 and "1D only" in gold.trades.source
+    advice(dbs, 12, NOW - 30 * DAY, 2, tf="1D")
+    gold = by_key(dbs)["gold"]
+    assert gold.trades.n == 12 and gold.step == 3
 
 
 def test_recorded_test_moves_pairs_up(dbs):

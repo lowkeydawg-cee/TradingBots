@@ -3,6 +3,15 @@ from pathlib import Path
 
 import pytest
 
+# The tests must never read the laptop's real .env: a dashboard password there would put every page test on the
+# password screen, and real keys could reach real services (phone alerts, brokers). So loading .env does nothing here.
+try:
+    import dotenv
+
+    dotenv.load_dotenv = lambda *args, **kwargs: False
+except ImportError:
+    pass
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 

@@ -111,7 +111,8 @@ for b in bots:
                              if live.n < pg.RULES["drift_min_trades"] else "In line with the past test"),
     })
 st.dataframe(pd.DataFrame(table), hide_index=True, width="stretch")
-st.caption("Live gold uses MetaTrader demo trades once there are any, before that the advice followed on paper.")
+st.caption(f"Live gold: {next(b for b in bots if b.key == 'gold').trades.source}. Timeframes that lost money on "
+           "past prices stay on the Gold desk page as information but don't count here.")
 
 # 4: one money view
 st.subheader("All bots together, demo money")
