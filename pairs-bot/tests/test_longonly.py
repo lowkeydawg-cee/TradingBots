@@ -153,6 +153,10 @@ def test_compare_and_validate_on_past_prices():
     assert set(results["trend"]["gates"]) == set(lo.GATES)
     assert len(results["trend"]["walk"]) == 6 and "costs x1.5" in results["dip"]
     assert results["trend"]["costs x1.5"]["costs"] > results["trend"]["full"]["costs"] * 0.9
+    # the whole test is one account that may sit out after a 10% fall: the report says so and counts those days
+    assert "days with no new buys" in report and "starts fresh" in report
+    full = results["trend"]["full"]
+    assert full["days no buys"] >= full["days stopped"] >= 0
 
 
 # -- live demo book --------------------------------------------------------------

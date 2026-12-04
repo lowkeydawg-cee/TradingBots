@@ -439,6 +439,8 @@ def metrics(res: SimResult) -> dict:
         "costs": sum(t.costs for t in res.trades),
         "by regime": by_regime,
         "days stopped": float((res.states == "stopped").sum()) / BARS_PER_DAY,
+        # defense (10%+ below the high) or stopped: no new buys. Flat in defense, a sleeve can't recover, so it sits out
+        "days no buys": float(res.states.isin(["defense", "stopped"]).sum()) / BARS_PER_DAY,
     }
 
 
@@ -516,15 +518,19 @@ def _validation_md(results: dict, bars: pd.DataFrame, idx, periods, windows: int
     for strat, r in results.items():
         lines.append(f"| {strat} | " + " | ".join(_pct(r[n]["return"]) for n, _, _ in periods)
                      + f" | {_pct(r['full']['return'])} | {r['full']['max drawdown']:.1%} | {r['full']['trades']} |")
+    lines += ["", "Each period starts fresh with its own demo account. The whole test is one continuous account: once a "
+                  "strategy falls 10% from its high it makes no new buys (the risk layer), so it can sit out the rest of "
+                  "the test and its whole-test result can differ a lot from the three periods added up. "
+                  "'Days with no new buys' below shows how long that lasted."]
     lines += ["", "## Whole test, in detail", "",
-              "| strategy | net | Sharpe | won | profit factor | time invested | turnover | losing streak | costs | days stopped |",
+              "| strategy | net | Sharpe | won | profit factor | time invested | turnover | losing streak | costs | days with no new buys |",
               "|---|---|---|---|---|---|---|---|---|---|"]
     for strat, r in results.items():
         f = r["full"]
         pf = "∞" if f["profit factor"] == math.inf else f"{f['profit factor']:.2f}"
         lines.append(f"| {strat} | {_usd(f['net'])} | {f['sharpe']:.2f} | {f['win rate']:.0%} | {pf} | "
                      f"{f['time invested']:.0%} | {f['turnover']:.1f}x | {f['losing streak']} | {_usd(f['costs'])} | "
-                     f"{f['days stopped']:.0f} |")
+                     f"{f['days no buys']:.0f} |")
     lines += ["", "## Stress tests (net over the whole test)", "",
               "| strategy | as tested | costs x1.5 | slower averages (+20%) | faster averages (-20%) | "
               f"walk-forward: beat hold in |", "|---|---|---|---|---|---|"]
