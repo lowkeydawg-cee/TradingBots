@@ -18,7 +18,7 @@ if ! python3 -m venv --help >/dev/null 2>&1 || ! python3 -c "import ensurepip" 2
 fi
 [ -x .venv/bin/python ] || python3 -m venv .venv
 .venv/bin/python -m pip install -q --upgrade pip
-.venv/bin/python -m pip install -q -r requirements.txt
+.venv/bin/python -m pip install -q -r requirements-dev.txt     # the bots plus the test tools
 
 echo "==> 2/5 Settings (.env)"
 if [ ! -f .env ]; then
@@ -29,7 +29,7 @@ chmod 600 .env
 
 echo "==> 3/5 Background services"
 WATCH_ARGS="--source alpaca"
-grep -Eq '^ALPACA_API_KEY=[^[:space:]#]+' .env || WATCH_ARGS="--source alpaca --universe crypto"
+grep -Eq '^ALPACA_API_KEY=[A-Za-z0-9]{10,}' .env || WATCH_ARGS="--source alpaca --universe crypto"
 mkdir -p "$UNITS"
 unit() {   # name, description, command
   cat > "$UNITS/$1.service" <<UNIT

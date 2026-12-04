@@ -25,7 +25,7 @@ log = logging.getLogger("heartbeat")
 
 
 def last_scan(path: str) -> float | None:
-    if not Path(path).exists():
+    if not path or not Path(path).is_file():
         return None
     conn = sqlite3.connect(f"file:{Path(path).as_posix()}?mode=ro", uri=True)
     try:
@@ -38,7 +38,7 @@ def last_scan(path: str) -> float | None:
 
 def gold_seen(path: str) -> float | None:
     """When gold_watch.py last checked the market (it does every minute while running)."""
-    if not Path(path).exists():
+    if not path or not Path(path).is_file():
         return None
     conn = sqlite3.connect(f"file:{Path(path).as_posix()}?mode=ro", uri=True)
     try:

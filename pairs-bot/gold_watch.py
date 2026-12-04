@@ -35,7 +35,7 @@ HERE = Path(__file__).resolve().parent
 
 
 def db_path() -> str:
-    return os.environ.get("GOLD_DB_PATH", str(HERE / "gold.db"))
+    return os.environ.get("GOLD_DB_PATH") or str(HERE / "gold.db")
 
 
 def _load_env() -> None:

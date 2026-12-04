@@ -34,7 +34,7 @@ if _password and not st.session_state.get("authed"):
     st.stop()
 
 HERE = Path(__file__).resolve().parents[1]
-DB = os.environ.get("GOLD_DB_PATH", str(HERE / "gold.db"))
+DB = os.environ.get("GOLD_DB_PATH") or str(HERE / "gold.db")
 
 st.markdown("""
 <style>

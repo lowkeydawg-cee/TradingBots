@@ -125,7 +125,7 @@ class Bot:
 # Reading the bots' databases (read-only; a missing file or table means "nothing yet")
 # ---------------------------------------------------------------------------
 def _ro(path: str) -> sqlite3.Connection | None:
-    if not path or not Path(path).exists():
+    if not path or not Path(path).is_file():
         return None
     return sqlite3.connect(f"file:{Path(path).as_posix()}?mode=ro", uri=True, timeout=10)
 
@@ -141,9 +141,10 @@ def _q(conn: sqlite3.Connection | None, sql: str, args: tuple = ()) -> list:
 
 def paths(env: dict | None = None) -> dict[str, str]:
     env = os.environ if env is None else env
-    return {"gold": env.get("GOLD_DB_PATH", str(HERE / "gold.db")),
-            "pairs": env.get("PAIRS_DB_PATH", str(HERE / "pairs_bot.db")),
-            "progress": env.get("PROGRESS_DB_PATH", str(HERE / "progress.db"))}
+    # "or": a key left empty in .env (GOLD_DB_PATH=) means the default, not "" (which would be the current folder)
+    return {"gold": env.get("GOLD_DB_PATH") or str(HERE / "gold.db"),
+            "pairs": env.get("PAIRS_DB_PATH") or str(HERE / "pairs_bot.db"),
+            "progress": env.get("PROGRESS_DB_PATH") or str(HERE / "progress.db")}
 
 
 def last_seen(dbs: dict[str, str]) -> dict[str, float | None]:
