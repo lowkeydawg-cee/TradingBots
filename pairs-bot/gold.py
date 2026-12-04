@@ -150,13 +150,16 @@ class SimGold:
 
 
 def source_from_env(env: dict | None = None):
-    """MetaTrader 5 when GOLD_SOURCE=mt5; else OANDA if OANDA_TOKEN is set, else Alpaca GLD, else simulated."""
+    """MetaTrader 5 when GOLD_SOURCE=mt5, OANDA practice trading when GOLD_SOURCE=oanda-demo; else OANDA if OANDA_TOKEN is set, else Alpaca GLD, else simulated."""
     import os
     env = env if env is not None else os.environ
     want = env.get("GOLD_SOURCE", "").lower()
     if want == "mt5":
         import mt5_gold
         return mt5_gold.from_env(env)
+    if want == "oanda-demo":                       # Linux-friendly: prices and demo trades on an OANDA practice account
+        import oanda_gold
+        return oanda_gold.from_env(env)
     if want in ("", "oanda") and env.get("OANDA_TOKEN"):
         return OandaGold(env["OANDA_TOKEN"], env.get("OANDA_ENV", "practice"))
     if want in ("", "alpaca") and env.get("ALPACA_API_KEY") and env.get("ALPACA_SECRET_KEY"):

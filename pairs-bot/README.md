@@ -46,7 +46,10 @@ pip install -r requirements-dev.txt
 # 1. Try everything offline (no keys, no market hours)
 python main.py --mode sim --fast --cycles 800
 streamlit run app.py                         # in another terminal; "Approaches" in the sidebar compares strategies
-# On Windows, start-trading.bat starts the demo watcher and opens the Approaches page in one double-click
+# On Windows, start-trading.bat starts the demo watcher and opens the Progress page in one double-click
+# On Ubuntu, bash linux/setup.sh runs every bot in the background (restarts on crash and reboot, optional no-sleep)
+#   then bash linux/start-trading.sh after any .env change. Gold demo trades there go through an OANDA practice
+#   account: GOLD_SOURCE=oanda-demo and OANDA_TOKEN in .env (oanda_gold.py). MetaTrader 5 needs Windows.
 
 # 2. Paper trading
 cp .env.example .env                          # add your PAPER keys
