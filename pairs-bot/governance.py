@@ -12,6 +12,9 @@ are compared fairly) decides whether it may, and how much:
                 caution   5% to 10% down      half size
                 defense   10% to 15% down     no new buys; open positions run their exits
                 stopped   15% or more down    sell everything, no buys until reset
+              A paused sleeve (defense or stopped) holding nothing can't win its way back, so after REST_DAYS
+              with no open positions it restarts: its high point is re-set so it starts in caution (half size),
+              and it gets back to full size only after earning back 5%.
               A strategy never gets more risk because it is losing.
 
 The same Sleeve runs the backtest and the live demo book, so what is tested is what runs.
@@ -31,6 +34,7 @@ MAX_CRYPTO = 0.50            # of sleeve equity, all crypto together
 CASH_RESERVE = 0.20          # never invested
 CAUTION, DEFENSE, STOPPED = 0.05, 0.10, 0.15
 BARS_PER_DAY = 6             # 4-hour bars
+REST_DAYS = 30               # a paused sleeve with nothing open restarts after this many days (Saint, 2026-12-04)
 
 STATES = ("normal", "caution", "defense", "stopped")
 
@@ -59,6 +63,7 @@ class Sleeve:
     peak: float = START_EQUITY
     stopped: bool = False
     positions: dict[str, Position] = field(default_factory=dict)
+    flat_since: float | None = None      # when a paused sleeve last held nothing (unix seconds)
 
     # -- value and state ------------------------------------------------------
     def value(self) -> float:
@@ -83,6 +88,23 @@ class Sleeve:
             return "stopped"
         dd = self.drawdown()
         return "defense" if dd >= DEFENSE else "caution" if dd >= CAUTION else "normal"
+
+    def rest_and_restart(self, now: float) -> bool:
+        """Call once a bar. A paused sleeve with nothing open restarts after REST_DAYS; True when it just did.
+
+        The restart re-sets the high point to the current value plus 5%, so the sleeve trades at half size
+        (caution) until it earns that back, and a further 5% fall pauses it again."""
+        if self.positions or self.state() not in ("defense", "stopped"):
+            self.flat_since = None
+            return False
+        if self.flat_since is None:
+            self.flat_since = now
+            return False
+        if now - self.flat_since < REST_DAYS * 86400:
+            return False
+        self.stopped, self.flat_since = False, None
+        self.peak = self.value() / (1 - CAUTION)
+        return True
 
     def reset(self) -> None:
         """Manual restart after 'stopped': the current value becomes the new high point."""

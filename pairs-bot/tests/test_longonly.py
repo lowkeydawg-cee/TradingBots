@@ -143,6 +143,19 @@ def test_a_stopped_sleeve_sells_everything_and_buys_nothing(tmp_path):
     asyncio.run(run())
 
 
+def test_a_paused_sleeve_with_nothing_open_restarts_at_half_size_after_thirty_days():
+    s = gv.Sleeve("trend", realized=-1100.0)                       # 11% below the $10,000 high, nothing open
+    assert s.mark({}) == "defense"
+    day = 86400.0
+    assert not s.rest_and_restart(0.0) and not s.rest_and_restart(29 * day)
+    assert s.rest_and_restart(30 * day) and s.state() == "caution"   # half size, not full size
+    assert s.size("GLD", 100.0, 0.01, crypto=False)[0] > 0           # buying again
+    s.positions["GLD"] = gv.Position("GLD", 5, 100.0, 100.0, last=100.0)
+    assert not s.rest_and_restart(90 * day) and s.flat_since is None  # holding something: no clock running
+    s.realized += 520                                                # earns back about 5%: full size again
+    assert s.mark({"GLD": 100.0}) == "normal"
+
+
 def test_compare_and_validate_on_past_prices():
     closes = lo._sim_closes(2600, freq="1h")
     trades = lo.compare(closes, list(closes.columns))
