@@ -81,7 +81,7 @@ Running now, and again after every restart:
   Restart all:    bash linux/start-trading.sh      Stop all: bash linux/stop-trading.sh
   Live log:       journalctl --user -u gold-desk -f
 
-Still to put in .env (then run bash linux/start-trading.sh):
+Next: bash linux/set-keys.sh puts all your keys in .env in one go. They are:
   OANDA_TOKEN=...            free OANDA practice account > Manage API Access
   GOLD_SOURCE=oanda-demo     the gold desk then places demo trades on that practice account
   NTFY_TOPIC=...             your phone alerts
