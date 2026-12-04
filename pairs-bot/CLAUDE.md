@@ -4,8 +4,10 @@ This folder holds Saint's trading bots: the gold desk, the pairs watcher, the lo
 layer and the dashboard. **Demo and paper money only.** Never place, enable or suggest a real-money order.
 
 ## Who does what
-- **The cloud project builds.** New features and fixes arrive as pull requests on GitHub (lowkeydawg-cee/TradingBots)
-  and Saint merges them.
+- **The cloud project builds.** New features and fixes arrive as pull requests on GitHub (lowkeydawg-cee/TradingBots).
+  The cloud merges them itself once every test passes; Saint decides only changes to how a bot trades or its risk rules.
+- **The laptop updates itself every night** (03:17, `linux/auto-update.sh`, timer `trading-update`): it tests the newest
+  main in a separate folder first and keeps the last good version if a test fails, with a phone alert either way.
 - **This laptop runs and tests.** Your job here: pull the latest main, install, restart, read the logs, run the tests
   and the past-prices checks on real data, and report numbers and errors back to Saint. If something needs new code,
   describe the problem and the evidence (command, output, file:line) so the cloud project can fix it. Don't rewrite
@@ -17,8 +19,9 @@ git pull origin main && bash linux/setup.sh         # update, install, restart e
 bash linux/start-trading.sh                          # restart all bots after changing .env
 journalctl --user -u gold-desk -n 100                # recent gold desk log (also: trading-watcher, trading-heartbeat, trading-dashboard)
 .venv/bin/python progress.py                         # where each bot stands on the ladder
-.venv/bin/python gold_validate.py                    # replay the gold advice over past real gold (needs OANDA_TOKEN)
+.venv/bin/python gold_validate.py                    # replay the gold advice over past real gold (free Yahoo prices)
 .venv/bin/python -m pytest -q                        # the automated tests
+bash linux/auto-update.sh                            # update now, tested first (log: logs/auto-update.log)
 ```
 The Progress page is http://localhost:8501/Progress and the Gold desk page is http://localhost:8501/Gold_desk.
 

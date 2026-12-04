@@ -55,6 +55,30 @@ unit trading-dashboard "Trading dashboard on port 8501"        "$APP/.venv/bin/p
 systemctl --user daemon-reload
 systemctl --user enable --now trading-watcher gold-desk trading-heartbeat trading-dashboard
 systemctl --user restart trading-watcher gold-desk trading-heartbeat trading-dashboard
+# nightly self-update at 03:17: tests the newest main first, keeps the last good version if anything fails
+cat > "$UNITS/trading-update.service" <<UNIT
+[Unit]
+Description=Trading bots nightly self-update (tested before it is installed)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env bash $APP/linux/auto-update.sh
+UNIT
+cat > "$UNITS/trading-update.timer" <<UNIT
+[Unit]
+Description=Trading bots nightly self-update
+
+[Timer]
+OnCalendar=*-*-* 03:17
+Persistent=true
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl --user daemon-reload
+systemctl --user enable --now trading-update.timer
 # keep running after you log out, and start at boot before you log in
 loginctl enable-linger "$USER" 2>/dev/null || sudo loginctl enable-linger "$USER"
 
@@ -80,6 +104,7 @@ Running now, and again after every restart:
   Progress page:  http://localhost:8501/Progress   (on your phone: http://$(hostname):8501/Progress with Tailscale on)
   Restart all:    bash linux/start-trading.sh      Stop all: bash linux/stop-trading.sh
   Live log:       journalctl --user -u gold-desk -f
+  Self-update:    every night at 03:17, tested first (log: logs/auto-update.log; run now: bash linux/auto-update.sh)
 
 MSG
 
