@@ -19,7 +19,7 @@ git pull origin main && bash linux/setup.sh         # update, install, restart e
 bash linux/start-trading.sh                          # restart all bots after changing .env
 journalctl --user -u gold-desk -n 100                # recent gold desk log (also: trading-watcher, trading-heartbeat, trading-dashboard)
 .venv/bin/python progress.py                         # where each bot stands on the ladder
-.venv/bin/python gold_validate.py                    # replay the gold advice over past real gold (needs OANDA_TOKEN)
+.venv/bin/python gold_validate.py                    # replay the gold advice over past real gold (free Yahoo prices)
 .venv/bin/python -m pytest -q                        # the automated tests
 bash linux/auto-update.sh                            # update now, tested first (log: logs/auto-update.log)
 ```
