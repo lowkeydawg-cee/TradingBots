@@ -159,17 +159,33 @@ def last_seen(dbs: dict[str, str]) -> dict[str, float | None]:
             c and c.close()
 
 
+def passing_gold_timeframes(g: sqlite3.Connection | None) -> list[str]:
+    """Gold timeframes whose test on real past prices passed the step-2 rule, longest first (1D, 4h, ...)."""
+    order = {"1D": 0, "4h": 1, "1h": 2, "15m": 3, "5m": 4}
+    rows = _q(g, "SELECT DISTINCT tf FROM gold_validation WHERE source != 'sim' AND trades >= ? AND usd > 0",
+              (RULES["test_min_trades"],))
+    return sorted((r[0] for r in rows), key=lambda tf: order.get(tf, 9))
+
+
 def demo_trades(dbs: dict[str, str]) -> dict[str, Trades]:
-    """Gold: MetaTrader demo trades when there are any, else the advice followed on paper (its own track record)."""
+    """Gold: demo account trades (MetaTrader or OANDA) when there are any, else the advice followed on paper (its own track record).
+
+    Once a gold timeframe has passed its past-prices test, only the passing timeframes count: a timeframe that lost
+    money on past prices (5m, say) stays on the Gold desk page as information but can't drag the ladder down."""
     g, p = _ro(dbs["gold"]), _ro(dbs["pairs"])
     try:
         out = {}
-        rows = _q(g, "SELECT closed_ts, profit FROM gold_trades WHERE status = 'closed' ORDER BY closed_ts")
-        src = "MetaTrader demo trades"
+        tfs = passing_gold_timeframes(g)
+        only = f" AND tf IN ({','.join('?' * len(tfs))})" if tfs else ""
+        rows = _q(g, f"SELECT closed_ts, profit FROM gold_trades WHERE status = 'closed'{only} ORDER BY closed_ts",
+                  tuple(tfs))
+        src = "demo account trades"
         if not rows:
             rows = _q(g, "SELECT closed_ts, usd FROM gold_advice WHERE result IN ('won','lost','expired') "
-                         "AND usd IS NOT NULL ORDER BY closed_ts")
+                         f"AND usd IS NOT NULL{only} ORDER BY closed_ts", tuple(tfs))
             src = "advice followed on paper"
+        if tfs:
+            src += f" ({', '.join(tfs)} only: the timeframes that passed)"
         out["gold"] = Trades([r[0] for r in rows], [float(r[1]) for r in rows], src)
         rows = _q(p, "SELECT closed_at, net_pnl FROM shadow_trades WHERE closed_at IS NOT NULL AND net_pnl IS NOT NULL "
                      "ORDER BY closed_at")

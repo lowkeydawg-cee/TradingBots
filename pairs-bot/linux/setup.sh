@@ -81,10 +81,18 @@ Running now, and again after every restart:
   Restart all:    bash linux/start-trading.sh      Stop all: bash linux/stop-trading.sh
   Live log:       journalctl --user -u gold-desk -f
 
-Next: bash linux/set-keys.sh puts all your keys in .env in one go. They are:
-  OANDA_TOKEN=...            free OANDA practice account > Manage API Access
-  GOLD_SOURCE=oanda-demo     the gold desk then places demo trades on that practice account
-  NTFY_TOPIC=...             your phone alerts
-  DASHBOARD_PASSWORD=...     before opening the dashboard on your phone
-  HEALTHCHECK_URL=...        healthchecks.io: an alert when the laptop itself is down
+MSG
+
+# Which keys are set, never their values. Gold needs none: it reads free gold prices from Yahoo.
+have() {   # "set" only for a real value: empty or an example placeholder such as PK... counts as not set
+  local v; v=$(grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2-)
+  [[ -n "$v" && "$v" != *"..."* ]] && echo "set    " || echo "not set"
+}
+cat <<MSG
+Your keys (bash linux/set-keys.sh sets them all in one go; Enter skips one):
+  DASHBOARD_PASSWORD   $(have DASHBOARD_PASSWORD)   needed before opening the dashboard on your phone
+  NTFY_TOPIC           $(have NTFY_TOPIC)   phone alerts
+  HEALTHCHECK_URL      $(have HEALTHCHECK_URL)   healthchecks.io, optional: an alert when the laptop itself is down
+  ALPACA_API_KEY       $(have ALPACA_API_KEY)   optional: US stock prices for the pairs bot (crypto works without)
+  OANDA_TOKEN          $(have OANDA_TOKEN)   optional, and not available in Rwanda: gold works without it
 MSG
