@@ -216,3 +216,9 @@ def test_empty_db_paths_in_env_mean_the_defaults(monkeypatch, tmp_path):
     from heartbeat import gold_seen, last_scan
     monkeypatch.chdir(tmp_path)
     assert gold_seen("") is None and last_scan("") is None and gold_seen(str(tmp_path)) is None
+
+
+def test_placeholder_alpaca_keys_mean_keyless_crypto_prices():
+    from watcher import real_keys
+    assert not real_keys("PK...", "...") and not real_keys("", "") and not real_keys("PKABC", "x")
+    assert real_keys("PKABCDEFGHIJ1234", "s3cr3tS3cr3tS3cr3t")
