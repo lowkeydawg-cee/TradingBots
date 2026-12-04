@@ -31,8 +31,9 @@ ask() {   # key, question, hidden(0/1)
   return 0
 }
 
-echo "1/5 OANDA practice account (gold prices + gold demo trades)"
-echo "    oanda.com > open a free Demo account > log in > Manage API Access > Generate"
+echo "1/5 OANDA practice account (optional: broker demo trades for gold)"
+echo "    Gold prices already come free from Yahoo, no account needed. OANDA isn't open in every country"
+echo "    (not in Rwanda): if oanda.com sends you elsewhere, just press Enter."
 ask OANDA_TOKEN "OANDA API token" 1
 if is_set OANDA_TOKEN; then
   put OANDA_ENV practice

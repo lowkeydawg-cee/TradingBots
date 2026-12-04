@@ -72,7 +72,7 @@ def rows(sql: str, params: tuple = ()) -> pd.DataFrame:
 
 beat = rows("SELECT ts, source FROM gold_heartbeat WHERE id = 1")
 source = beat["source"].iat[0] if not beat.empty else "none"
-SOURCE_NAME = {"oanda": "spot gold XAU/USD (OANDA)", "alpaca": "GLD gold fund (Alpaca, US hours)",
+SOURCE_NAME = {"oanda": "spot gold XAU/USD (OANDA)", "yahoo": "gold futures GC=F (Yahoo, free, advice only)", "alpaca": "GLD gold fund (Alpaca, US hours)",
                "mt5": "XAUUSD from your MetaTrader 5 demo account",
                "sim": "SIMULATED prices", "none": "no prices yet"}
 updated = f"updated {time.strftime('%d %b %H:%M', time.localtime(beat['ts'].iat[0]))}" if not beat.empty else "not started"
