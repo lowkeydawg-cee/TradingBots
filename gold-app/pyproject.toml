@@ -33,12 +33,12 @@ include = ["app*"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
-addopts = "-q -p no:cacheprovider"
+addopts = "-p no:cacheprovider"
 
 [tool.ruff]
 line-length = 120
 target-version = "py312"
-extend-exclude = ["app/storage/migrations/versions"]
+extend-exclude = ["app/storage/migrations/versions", "build", ".venv"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "S", "SIM"]
