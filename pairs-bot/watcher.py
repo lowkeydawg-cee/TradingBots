@@ -223,8 +223,11 @@ class ShadowBook:
                      costs: Costs) -> float:
         return sum(sum(costs.order_cost(q, p, s)) for q, p, s in ((qty_a, pa, sides[0]), (qty_b, pb, sides[1])))
 
-    async def update(self, opp: Opportunity, stats_closes: pd.DataFrame, costs: Costs | None = None) -> str | None:
-        """Advance this pair's shadow position by one bar. Returns "opened"/"closed"/None."""
+    async def update(self, opp: Opportunity, stats_closes: pd.DataFrame, costs: Costs | None = None,
+                     allow_open: bool = True) -> str | None:
+        """Advance this pair's shadow position by one bar. Returns "opened"/"closed"/None.
+
+        With ``allow_open=False`` (watch-only) open shadow trades still close by their rules, but none open."""
         costs = costs or self.costs
         a, b = opp.pair.split("/")
         pcfg = self.cfg.for_pair(a, b)
@@ -250,7 +253,7 @@ class ShadowBook:
                  round(total_costs, 2), round(gross - total_costs, 2), note, sh.id))
             del self.open[opp.pair]
             return "closed"
-        if opp.grade not in TRADED or not opp.side or abs(opp.zscore) >= pcfg.stop_z:
+        if not allow_open or opp.grade not in TRADED or not opp.side or abs(opp.zscore) >= pcfg.stop_z:
             return None
         direction = Position(opp.side)
         from strategy import SpreadStats
@@ -404,12 +407,13 @@ class Watcher:
     def __init__(self, cfg: Settings, source, db: DBLogger, *, costs: Costs = Costs(), history_bars: int = 1560,
                  refresh_seconds: float = 86_400, all_hours: bool = False, notifier: Notifier | None = None,
                  blackout: Blackout | None = None, min_prob: float = 0.6,
-                 watched_pairs: set[str] | None = None) -> None:
+                 watched_pairs: set[str] | None = None, watch_only: bool = False) -> None:
         self.cfg, self.source, self.db, self.costs = cfg, source, db, costs
         self.history_bars, self.refresh_seconds, self.all_hours = history_bars, refresh_seconds, all_hours
         self.notifier = notifier or Notifier(prefix="watcher")
         self.blackout = blackout or Blackout(None)
         self.min_prob = min_prob
+        self.watch_only = watch_only            # grade and journal everything, open no new demo trades
         self.book = ShadowBook(db, cfg, costs)
         self.long_book = LongBook(db)           # buy-only strategies on crypto and gold, demo money, to compare
         self._history: dict[str, tuple[float, History]] = {}
@@ -450,14 +454,14 @@ class Watcher:
                 log.debug("%s skipped: %s", name, exc)
                 continue
             await self._record(opp)
-            change = await self.book.update(opp, df, self.costs_for(sector))
+            change = await self.book.update(opp, df, self.costs_for(sector), allow_open=not self.watch_only)
             if opp.grade == "STRONG" and self._last_grade.get(name) != "STRONG":
                 await self.notifier.send(f"STRONG {name} {opp.side} z={opp.zscore:+.2f}, recent win rate "
                                          f"{opp.prob:.0%} over {opp.hist_trades} trades (shadow trade {change or 'held'})")
             self._last_grade[name] = opp.grade
             out.append(opp)
         tradable = {s for syms in getattr(self.source, "active_sectors", self.source.sectors).values() for s in syms}
-        for event in await self.long_book.update(closes, tradable):
+        for event in await self.long_book.update(closes, tradable, allow_buy=not self.watch_only):
             log.info("buy-only demo: %s", event)
         if out:
             await self._insights(out, closes, now)
@@ -503,6 +507,21 @@ def summarize(opps: list[Opportunity]) -> str:
     return "\n".join(lines)
 
 
+def watch_only_default() -> bool:
+    """Watch-only is ON unless WATCH_ONLY=false (Saint's choice on 2026-12-06: no strategy has passed its test)."""
+    import os
+
+    value = os.getenv("WATCH_ONLY")
+    if value is None:
+        try:
+            from dotenv import dotenv_values
+            value = dotenv_values(".env").get("WATCH_ONLY")
+        except ImportError:
+            value = None
+    value = value or ""
+    return value.strip().lower() not in ("false", "0", "no", "off")
+
+
 async def amain(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description="All-day market watcher with demo-money shadow trades")
     ap.add_argument("--source", choices=("sim", "alpaca"), default="sim")
@@ -513,6 +532,9 @@ async def amain(argv: list[str] | None = None) -> None:
     ap.add_argument("--fast", action="store_true", help="sim only: no waiting between scans")
     ap.add_argument("--spread-bps", type=float, default=Costs().spread_bps)
     ap.add_argument("--min-prob", type=float, default=0.6, help="recent win rate needed for STRONG")
+    ap.add_argument("--watch-only", action=argparse.BooleanOptionalAction, default=watch_only_default(),
+                    help="grade and journal signals but open no new demo trades (default on; WATCH_ONLY=false "
+                         "in .env or --no-watch-only to resume demo trades)")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)-8s %(name)s: %(message)s")
 
@@ -534,7 +556,7 @@ async def amain(argv: list[str] | None = None) -> None:
                       history_bars=cfg.hedge_lookback * 4 if args.source == "sim" else 40 * round(390 / args.timeframe),
                       all_hours=all_hours, notifier=Notifier.from_settings(base, "watcher"),
                       blackout=Blackout(base.blackout_file), min_prob=args.min_prob,
-                      watched_pairs={f"{a}/{b}" for a, b in base.all_pairs})
+                      watched_pairs={f"{a}/{b}" for a, b in base.all_pairs}, watch_only=args.watch_only)
     await watcher.book.load()
     await watcher.long_book.load()
     if args.source == "alpaca":                 # the buy-only rules need about 25 days of history to start deciding
@@ -542,8 +564,9 @@ async def amain(argv: list[str] | None = None) -> None:
             watcher.long_book.prime(await source.closes(prime_bars(args.timeframe)))
         except Exception as exc:
             log.warning("buy-only history unavailable, they start deciding once enough builds up: %s", exc)
-    log.info("watching %d pairs in %d sectors on %d-minute bars", len(watcher.pairs(every=True)),
-             len(source.sectors), args.timeframe)
+    log.info("watching %d pairs in %d sectors on %d-minute bars%s", len(watcher.pairs(every=True)),
+             len(source.sectors), args.timeframe,
+             " (WATCH-ONLY: no new demo trades; open ones close by their rules)" if args.watch_only else "")
     scans = 0
     try:
         while args.scans is None or scans < args.scans:
