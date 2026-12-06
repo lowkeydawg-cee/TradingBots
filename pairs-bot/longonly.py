@@ -642,10 +642,11 @@ class LongBook:
             self.loss_at[(strat, sym)] = ts
         return gross - total
 
-    async def update(self, closes: pd.DataFrame, tradable: set[str]) -> list[str]:
+    async def update(self, closes: pd.DataFrame, tradable: set[str], allow_buy: bool = True) -> list[str]:
         """Mark every sleeve at the newest prices, then decide on each symbol with a newly closed 4-hour bar.
 
-        Fills at the newest price the watcher saw (it has no next bar yet).
+        Fills at the newest price the watcher saw (it has no next bar yet). With ``allow_buy=False`` (watch-only)
+        sells still happen by the rules, but every buy signal is journaled as "watch" instead of bought.
         """
         self._merge(closes)
         if self.hist.empty:
@@ -696,6 +697,9 @@ class LongBook:
                     net = await self._sell(strat, sym, price, bar_ts, why)
                     await self._journal(bar_ts, strat, sym, "sell", why, price, pos.qty, state)
                     events.append(f"{strat} sold {sym} at {price:,.2f} ({why}), net ${net:+,.2f}")
+                elif action == "buy" and pos is None and not allow_buy:
+                    await self._journal(bar_ts, strat, sym, "watch", f"watch-only, would buy: {why}", price, 0.0,
+                                        state)
                 elif action == "buy" and pos is None:
                     qty, rule = sl.size(sym, price, day_vol(x), sym in CRYPTO_SYMBOLS, benchmark=strat == "hold",
                                         n_assets=len(self.symbols))

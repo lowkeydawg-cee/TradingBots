@@ -183,3 +183,29 @@ def test_crypto_signals_are_demo_only(monkeypatch, wcfg):
     assert o.grade == "RISKY" and "can't short crypto" in o.flags[0]
     monkeypatch.setattr(w, "compute_spread_stats", lambda *a, **k: stats(z=1.0))
     assert w.assess(("BTCUSD", "ETHUSD"), "crypto", df, wcfg, GOOD).grade == "WATCH"
+
+
+async def test_watch_only_opens_nothing_but_still_closes(monkeypatch, wcfg, tmp_path):
+    db = DBLogger(str(tmp_path / "wo.db"))
+    await db.open()
+    book = w.ShadowBook(db, wcfg, Costs(spread_bps=2.0))
+    import pandas as pd
+    df = pd.DataFrame({"AAA": [50.0] * wcfg.hedge_lookback, "BBB": [60.0] * wcfg.hedge_lookback})
+    opp = grade(monkeypatch, wcfg, stats(z=2.5))
+    assert await book.update(opp, df, allow_open=False) is None          # STRONG signal, but watch-only
+    assert not book.open
+    assert await book.update(opp, df) == "opened"                          # opened before watch-only began
+    quiet = grade(monkeypatch, wcfg, stats(z=0.2, pa=49.5, t=1_760_003_600.0))
+    assert await book.update(quiet, df, allow_open=False) == "closed"     # still exits by its rules
+    await db.close()
+
+
+@pytest.mark.parametrize("env,expected", [(None, True), ("true", True), ("false", False), ("0", False),
+                                          ("off", False), ("yes", True)])
+def test_watch_only_is_on_unless_turned_off(monkeypatch, tmp_path, env, expected):
+    monkeypatch.chdir(tmp_path)                                             # no .env here
+    if env is None:
+        monkeypatch.delenv("WATCH_ONLY", raising=False)
+    else:
+        monkeypatch.setenv("WATCH_ONLY", env)
+    assert w.watch_only_default() is expected

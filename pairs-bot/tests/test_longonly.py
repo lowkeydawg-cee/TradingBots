@@ -241,3 +241,21 @@ def test_a_hole_in_the_price_history_is_cut_off_not_traded_across():
     assert all(t.opened_at > holed.index[199] for t in res.trades)       # nothing bought before the hole
     weekend = pd.concat([s.iloc[:200], s.iloc[200:].set_axis(s.index[200:] + pd.Timedelta(days=3))])
     assert len(lo.usable(weekend)) == len(x)                             # a weekend or holiday is not a hole
+
+
+def test_watch_only_journals_buys_without_buying(tmp_path):
+    async def run():
+        db = DBLogger(str(tmp_path / "wo.db"))
+        await db.open()
+        try:
+            book = lo.LongBook(db, symbols=("BTCUSD",), strategies=("trend",))
+            x = up_then_down()
+            for i in range(150, 300, 3):
+                events = await book.update(series(x[:i]).to_frame(), {"BTCUSD"}, allow_buy=False)
+                assert not any("bought" in e for e in events)
+            assert not book.open
+            rows = await db.fetchall("SELECT action, reason FROM long_decisions WHERE action='watch'")
+            assert rows and all("would buy" in r for _, r in rows)
+        finally:
+            await db.close()
+    asyncio.run(run())

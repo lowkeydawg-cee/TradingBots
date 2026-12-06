@@ -26,6 +26,8 @@ bash linux/auto-update.sh                            # update now, tested first 
 The Progress page is http://localhost:8501/Progress and the Gold desk page is http://localhost:8501/Gold_desk.
 
 ## Rules
+- The watcher runs **watch-only** (Saint's choice, 2026-12-06): it grades pairs and long-only signals and journals
+  them, but opens no new demo trades; open ones still close by their rules. Only Saint turns it off (`WATCH_ONLY=false`).
 - Never commit or print `.env`, and never ask Saint to paste keys into chat. He edits `.env` himself.
 - No Claude credit on GitHub: commit as Saint's account, with no Co-Authored-By lines.
 - After `gold_validate.py` or a long-only/pairs replay, record the result on the ladder:
