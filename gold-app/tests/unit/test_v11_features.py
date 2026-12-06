@@ -170,3 +170,44 @@ def test_finish_line_starts_unproven_and_reads_saved_runs(make_container) -> Non
     checks = {x["name"]: x for x in finish_line(c.sessions)["checks"]}
     assert checks["Daily backtest verdict"]["ok"] and not checks["Robustness check"]["ok"]
     assert checks["Robustness check"]["have"] == "SHAKY"
+
+
+# --- 1.2 fixes ---------------------------------------------------------------------------------------------------
+def _chart(step_days: int, n: int = 400) -> dict:
+    t0 = 946_684_800                                     # 2000-01-01
+    ts = [t0 + i * step_days * 86_400 for i in range(n)]
+    q = {"open": [1.0] * n, "high": [2.0] * n, "low": [0.5] * n, "close": [1.5] * n, "volume": [0] * n}
+    return {"chart": {"result": [{"timestamp": ts, "indicators": {"quote": [q]}}]}}
+
+
+def test_full_daily_history_asks_for_dates_not_range_max() -> None:
+    from app.market_data.yahoo_adapter import YahooGold
+    seen: list[httpx.Request] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append(req)
+        return httpx.Response(200, json=_chart(1))
+    df = YahooGold("GC=F", 0.35, client=httpx.Client(transport=httpx.MockTransport(handler))).full_history(
+        Granularity.D)
+    assert len(df) > 300
+    assert seen[0].url.params["period1"] == "0" and "range" not in seen[0].url.params
+    monthly = YahooGold("GC=F", 0.35, client=httpx.Client(
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, json=_chart(30)))))
+    with pytest.raises(DataQualityError, match="30-day bars"):
+        monthly.full_history(Granularity.D)
+
+
+def test_dashboard_socket_takes_ipv4() -> None:
+    import socket
+    import sys
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from serve import dual_stack_socket
+    srv = dual_stack_socket(0)
+    try:
+        port = srv.getsockname()[1]
+        with socket.create_connection(("127.0.0.1", port), timeout=2):
+            pass
+        if srv.family == socket.AF_INET6:
+            assert srv.getsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY) == 0
+    finally:
+        srv.close()

@@ -144,7 +144,7 @@ function renderNews(o) {
   const n = o.news;
   const rows = (n.active ? [`<div class="ctl"><div><div class="t">Now: ${esc(n.active)}</div><div class="d">No new orders until it ends.</div></div><span class="badge no">ACTIVE</span></div>`] : [])
     .concat(n.upcoming.map((w) => `<div class="ctl"><div><div class="t">${esc(w.name)}</div><div class="d">${when(w.start)} to ${new Date(w.end).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</div></div></div>`));
-  $("#news").innerHTML = rows.length ? `<div class="controls">${rows.join("")}</div>` : `<p class="empty">Nothing in the next 3 days.</p>`;
+  $("#news").innerHTML = rows.length ? `<div class="controls">${rows.join("")}</div>` : `<p class="empty">Nothing in the next 7 days.</p>`;
 }
 
 /* ---------- Timeframes and chart ---------- */

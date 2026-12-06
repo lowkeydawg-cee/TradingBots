@@ -48,8 +48,13 @@ class YahooGold(MarketDataProvider):
         self.client = client or httpx.Client(timeout=20, headers={"User-Agent": "Mozilla/5.0 (gold-app research)"})
 
     @http_retry
-    def _get(self, interval: str, rng: str) -> dict:
-        r = self.client.get(URL.format(symbol=self.symbol), params={"interval": interval, "range": rng})
+    def _get(self, interval: str, rng: str, since: int | None = None) -> dict:
+        params: dict[str, str | int] = {"interval": interval}
+        if since is None:
+            params["range"] = rng
+        else:                       # range=max silently turns daily into MONTHLY bars; explicit dates stay daily
+            params.update(period1=since, period2=int(datetime.now(UTC).timestamp()))
+        r = self.client.get(URL.format(symbol=self.symbol), params=params)
         r.raise_for_status()
         return r.json()
 
@@ -60,7 +65,13 @@ class YahooGold(MarketDataProvider):
     def full_history(self, granularity: Granularity) -> pd.DataFrame:
         """Everything Yahoo has: daily gold futures go back to about 2000 (hourly only about 2 years)."""
         interval, rng = PLAN[granularity]
-        return parse_chart(self._get(interval, "max" if granularity is Granularity.D else rng), granularity)
+        if granularity is Granularity.D:
+            df = parse_chart(self._get(interval, rng, since=0), granularity)
+            gaps = df.index.to_series().diff().dt.days.median() if len(df) > 2 else 1
+            if gaps and gaps > 5:
+                raise DataQualityError(f"Yahoo sent {gaps:.0f}-day bars, not daily candles")
+            return df
+        return parse_chart(self._get(interval, rng), granularity)
 
     def quote(self) -> tuple[Quote, bool]:
         meta = self._get("1m", "1d")["chart"]["result"][0]["meta"]
