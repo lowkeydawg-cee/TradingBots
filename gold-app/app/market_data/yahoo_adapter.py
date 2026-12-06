@@ -18,7 +18,8 @@ from app.market_data.base import OHLCV, MarketDataProvider, closed_only, http_re
 
 URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
 # granularity -> (yahoo interval, history range, resample to)
-PLAN = {Granularity.M15: ("15m", "60d"), Granularity.H1: ("1h", "730d"), Granularity.H4: ("1h", "730d"),
+PLAN = {Granularity.M5: ("5m", "60d"), Granularity.M15: ("15m", "60d"),
+        Granularity.H1: ("1h", "730d"), Granularity.H4: ("1h", "730d"),
         Granularity.D: ("1d", "10y")}
 
 

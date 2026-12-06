@@ -1,0 +1,32 @@
+# Strategy versions. A rule change = a new version (and a fresh validation period), never a silent edit.
+# Results for each version are appended to data/strategy_versions/<id>-<version>.json by the comparison test.
+strategies:
+  - id: smc_liquidity
+    version: 1.0.0
+    created: 2026-12-06
+    description: >-
+      Smart Money Concepts: H4 structure bias; on H1 a liquidity sweep, then a BOS/CHoCH, then a retest of a fresh
+      FVG or order block formed in that leg, in discount (longs) / premium (shorts); stop beyond the sweep,
+      target the nearest opposing liquidity (or 2R). London and New York sessions. Definitions in docs/smc.md.
+    known_weaknesses:
+      - M15 confirmation is replaced by H1 retest confirmation in backtests (free M15 history is about 60 days).
+      - Spread is an assumption (no free bid/ask for gold); volume is not used (Yahoo volume is futures volume).
+      - Historical news is only the recurring windows (NFP, rollover, weekly reopen), not every past CPI/FOMC.
+      - Many conditions in a row: few trades, so results carry wide uncertainty.
+  - id: ema_trend
+    version: 1.0.0
+    created: 2026-12-06
+    description: Fast/slow EMA cross in the direction of the 200 EMA; 2 ATR stop, 2R target.
+    known_weaknesses: [Late entries and many small losses in ranges.]
+  - id: vol_breakout
+    version: 1.0.0
+    created: 2026-11-30
+    description: >-
+      The app's live strategy (gold_breakout_v1): close beyond the 20-bar range in a trending regime, not in the
+      top 3% of volatility; 2 ATR stop, 2R target.
+    known_weaknesses: [Few daily trades; needs fractional sizes at today's volatility.]
+  - id: mean_reversion
+    version: 1.0.0
+    created: 2026-12-06
+    description: In a range regime, fade a close outside 2-sigma Bollinger bands with RSI confirmation; target the mean.
+    known_weaknesses: [Gold trends for long periods; the range filter decides almost everything.]

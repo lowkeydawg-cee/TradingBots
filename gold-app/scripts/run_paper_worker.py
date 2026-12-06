@@ -29,7 +29,8 @@ _failing: dict[str, float] = {}           # step -> when its failure was last se
 
 def one_pass(c: Container) -> dict[str, Any]:
     out: dict[str, Any] = {"time": datetime.now(UTC).isoformat()}
-    for name, fn in (("market", market_worker.run_once), ("news", news_worker.run_once),
+    for name, fn in (("market", market_worker.run_once), ("archive", market_worker.archive),
+                     ("news", news_worker.run_once),
                      ("signal", signal_worker.run_once), ("monitoring", monitoring_worker.run_once)):
         try:
             out[name] = fn(c)

@@ -1,0 +1,9 @@
+# What a strategy needs on its OUT-OF-SAMPLE period to be accepted for paper trading. Configurable defaults,
+# fixed before the results; meeting them describes the past, it is not a promise.
+min_trades: 30
+min_expectancy_r: 0.0          # average R per trade must be above this (after costs)
+min_profit_factor: 1.2
+max_drawdown_pct: 0.15         # of the account's high point
+worst_trade_r: -1.5            # no single loss worse than 1.5R (catastrophic loss guard)
+max_top5_share: 0.6            # the 5 best trades may not be more than 60% of total profit
+require_both_regimes: true     # profit in trending AND non-trending periods, unless the strategy documents a restriction

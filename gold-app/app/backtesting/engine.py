@@ -14,7 +14,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from datetime import UTC
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 import numpy as np
 import pandas as pd
@@ -43,7 +43,12 @@ class BacktestResult:
 
 
 TRADE_COLUMNS = ["signal_time", "entry_time", "exit_time", "side", "units", "entry", "exit", "stop", "target",
-                 "pnl", "r", "exit_reason", "bars"]
+                 "pnl", "r", "exit_reason", "bars", "mfe_r"]
+
+
+class HoldRule(Protocol):
+    @property
+    def max_hold_bars(self) -> int: ...
 
 
 def decisions_strategy(df: pd.DataFrame, p: BreakoutParams) -> pd.DataFrame:
@@ -73,10 +78,12 @@ def decisions_pipeline(df: pd.DataFrame, granularity: Granularity, p: BreakoutPa
 
 
 def run_backtest(df: pd.DataFrame, granularity: Granularity, limits: RiskLimits, instrument: Instrument,
-                 p: BreakoutParams = BreakoutParams(), costs: Costs = Costs(), starting_balance: float = 10_000.0,
+                 p: HoldRule = BreakoutParams(), costs: Costs = Costs(), starting_balance: float = 10_000.0,
                  mode: Literal["strategy", "pipeline"] = "strategy",
                  decisions: pd.DataFrame | None = None) -> BacktestResult:
     if decisions is None:
+        if not isinstance(p, BreakoutParams):
+            raise TypeError("pass `decisions` for strategies other than the breakout")
         decisions = (decisions_strategy(df, p) if mode == "strategy"
                      else decisions_pipeline(df, granularity, p, limits))
     o, h, lo, c = (df[k].to_numpy(dtype=float) for k in ("open", "high", "low", "close"))
@@ -102,6 +109,8 @@ def run_backtest(df: pd.DataFrame, granularity: Granularity, limits: RiskLimits,
         # 1. manage the open position on this candle
         if pos is not None:
             s = pos["sign"]
+            fav = (h[i] - pos["entry"]) if s > 0 else (pos["entry"] - lo[i])
+            pos["mfe"] = max(pos["mfe"], fav / pos["dist"])
             exit_price, reason = None, ""
             gap_stop = (o[i] <= pos["stop"]) if s > 0 else (o[i] >= pos["stop"])
             if gap_stop:
@@ -121,7 +130,8 @@ def run_backtest(df: pd.DataFrame, granularity: Granularity, limits: RiskLimits,
                 _count(pnl, i)
                 trades.append((pos["signal_time"], idx[pos["i"]], idx[i], "BUY" if s > 0 else "SELL", pos["units"],
                                pos["entry"], exit_price, pos["stop"], pos["target"], pnl,
-                               pnl / pos["risk"] if pos["risk"] else 0.0, reason, i - pos["i"] + 1))
+                               pnl / pos["risk"] if pos["risk"] else 0.0, reason, i - pos["i"] + 1,
+                               round(pos["mfe"], 3)))
                 pos = None
         # 2. enter on this candle's open if the previous candle closed with a signal
         if pos is None and i > 0 and i < len(df) - 1 and dec[i - 1] in (Decision.BUY.value, Decision.SELL.value):
@@ -143,7 +153,8 @@ def run_backtest(df: pd.DataFrame, granularity: Granularity, limits: RiskLimits,
                 units = round(units, instrument.units_precision)
                 if units >= max(limits.min_units, instrument.min_units):
                     pos = {"sign": s, "i": i, "entry": entry, "stop": stop, "target": target, "units": units,
-                           "risk": units * (dist + half), "signal_time": idx[i - 1]}
+                           "risk": units * (dist + half), "signal_time": idx[i - 1], "dist": dist,
+                           "mfe": max(0.0, ((h[i] - entry) if s > 0 else (entry - lo[i])) / dist)}
                     day_trades[day] = day_trades.get(day, 0) + 1
                     # a stop or target can be hit on the entry candle itself: check it now
                     if (lo[i] <= stop) if s > 0 else (h[i] >= stop):
@@ -152,7 +163,8 @@ def run_backtest(df: pd.DataFrame, granularity: Granularity, limits: RiskLimits,
                         balance += pnl
                         _count(pnl, i)
                         trades.append((idx[i - 1], idx[i], idx[i], "BUY" if s > 0 else "SELL", units, entry,
-                                       exit_price, stop, target, pnl, pnl / pos["risk"], "STOP", 1))
+                                       exit_price, stop, target, pnl, pnl / pos["risk"], "STOP", 1,
+                                       round(pos["mfe"], 3)))
                         pos = None
         mark = 0.0 if pos is None else pos["sign"] * (c[i] - pos["entry"]) * pos["units"]
         equity[i] = balance + mark
