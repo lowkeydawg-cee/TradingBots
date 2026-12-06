@@ -57,6 +57,11 @@ class YahooGold(MarketDataProvider):
         interval, rng = PLAN[granularity]
         return parse_chart(self._get(interval, rng), granularity).tail(count)
 
+    def full_history(self, granularity: Granularity) -> pd.DataFrame:
+        """Everything Yahoo has: daily gold futures go back to about 2000 (hourly only about 2 years)."""
+        interval, rng = PLAN[granularity]
+        return parse_chart(self._get(interval, "max" if granularity is Granularity.D else rng), granularity)
+
     def quote(self) -> tuple[Quote, bool]:
         meta = self._get("1m", "1d")["chart"]["result"][0]["meta"]
         price, t = float(meta["regularMarketPrice"]), datetime.fromtimestamp(int(meta["regularMarketTime"]), UTC)

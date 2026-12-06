@@ -56,4 +56,4 @@ plugins = ["pydantic.mypy"]
 exclude = ["app/storage/migrations/"]
 
 [tool.setuptools.package-data]
-app = ["web/templates/*.html", "storage/migrations/*.mako", "storage/migrations/versions/*.py"]
+app = ["web/static/*", "storage/migrations/*.mako", "storage/migrations/versions/*.py"]

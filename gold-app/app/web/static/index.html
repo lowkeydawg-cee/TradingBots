@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1115" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f6f5f1" media="(prefers-color-scheme: light)">
+<title>Gold Desk</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='4' y='10' width='24' height='14' rx='3' fill='%23c9a227'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="logo" aria-hidden="true"></span>
+    <div>
+      <h1>Gold Desk</h1>
+      <p class="sub">XAU/USD · demo money only · live trading disabled</p>
+    </div>
+  </div>
+  <div class="chips" id="chips"></div>
+</header>
+
+<nav class="tabs" role="tablist">
+  <button class="tab on" data-tab="market" role="tab">Market</button>
+  <button class="tab" data-tab="journal" role="tab">Journal</button>
+  <button class="tab" data-tab="tests" role="tab">Tests</button>
+  <button class="tab" data-tab="evidence" role="tab">Evidence</button>
+  <button class="tab" data-tab="safety" role="tab">Safety</button>
+</nav>
+
+<main>
+  <!-- MARKET -->
+  <section class="pane on" id="pane-market">
+    <div class="cards" id="cards"></div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <div class="seg" id="tf"></div>
+        <div class="seg small" id="chartMode">
+          <button data-mode="candles" class="on">Candles</button><button data-mode="line">Line</button>
+        </div>
+      </div>
+      <div class="chart-wrap">
+        <canvas id="chart" aria-label="Gold price chart"></canvas>
+        <div class="tip" id="chartTip" hidden></div>
+      </div>
+      <p class="hint">Drag to move, pinch or scroll to zoom, tap or hover a candle for its prices. Gold dashes: the
+        20-candle range the strategy watches for a breakout. Blue: 200 EMA trend line. Solid triangles: demo entries; hollow: signals the risk check did not place; dots: exits.</p>
+    </div>
+
+    <div class="grid2">
+      <div class="panel">
+        <h2>Ask the agents</h2>
+        <p class="muted">What the six agents say about the newest closed candle on the timeframe above. Advice only.</p>
+        <div class="row">
+          <button class="btn primary" id="btnAnalyze">Analyze now</button>
+          <button class="btn" id="btnRun" title="Decides on the app's own timeframe and writes it to the journal">Decide &amp; journal</button>
+        </div>
+        <div id="analysis"></div>
+      </div>
+      <div class="panel">
+        <h2>Controls</h2>
+        <div class="controls" id="controls"></div>
+        <h3>Positions</h3>
+        <div id="positions"></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>News windows</h2>
+      <p class="muted">No new orders inside these. Open positions keep their stops.</p>
+      <div id="news"></div>
+    </div>
+  </section>
+
+  <!-- JOURNAL -->
+  <section class="pane" id="pane-journal">
+    <div class="panel">
+      <div class="panel-head">
+        <h2>Every decision</h2>
+        <label class="check"><input type="checkbox" id="onlyTrades"> BUY/SELL only</label>
+      </div>
+      <div id="journal"></div>
+    </div>
+    <div class="panel">
+      <h2>Demo account</h2>
+      <canvas id="paperEq" class="mini" aria-label="Demo account value"></canvas>
+      <div id="paperStats"></div>
+    </div>
+  </section>
+
+  <!-- TESTS -->
+  <section class="pane" id="pane-tests">
+    <div class="panel">
+      <h2>Past-prices test</h2>
+      <p class="muted">Replays the strategy over past gold with costs (spread and slippage), next-candle fills, and the
+        same risk rules as the app. Describes the past only.</p>
+      <div class="row wrap">
+        <label>Timeframe <select id="btTf"></select></label>
+        <label>Prices <select id="btSrc">
+          <option value="long">Gold futures, longest history (Yahoo)</option>
+          <option value="spot">Spot gold, daily (Stooq)</option>
+          <option value="auto">Recent only</option>
+        </select></label>
+        <button class="btn primary" id="btnBacktest">Run test</button>
+        <button class="btn" id="btnRobust">Robustness check</button>
+      </div>
+      <div id="btOut"></div>
+    </div>
+    <div class="panel">
+      <h2>Earlier tests</h2>
+      <div id="btHistory"></div>
+    </div>
+  </section>
+
+  <!-- EVIDENCE -->
+  <section class="pane" id="pane-evidence">
+    <div class="panel">
+      <h2>Finish line</h2>
+      <p class="muted">Written down before the results (config/evidence.yaml). The strategy counts as proven enough to
+        keep going only when every line is green. Even then it describes the past, not a promise.</p>
+      <div id="evidence"></div>
+    </div>
+  </section>
+
+  <!-- SAFETY -->
+  <section class="pane" id="pane-safety">
+    <div class="panel">
+      <h2>Safety log</h2>
+      <div id="safety"></div>
+    </div>
+    <div class="panel">
+      <h2>Risk limits</h2>
+      <p class="muted">From config/risk.yaml. Changing them needs a code review, not a button.</p>
+      <div id="limits"></div>
+    </div>
+    <div class="panel">
+      <h2>Phone alerts</h2>
+      <div id="alerts"></div>
+    </div>
+  </section>
+</main>
+
+<div class="modal" id="modal" hidden>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <h2 id="modalTitle"></h2>
+    <p id="modalText"></p>
+    <div class="row end">
+      <button class="btn" id="modalNo">Cancel</button>
+      <button class="btn danger" id="modalYes">Confirm</button>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast" hidden></div>
+<footer class="foot">Score = how much the agents agree, not a chance of profit. NO_TRADE is a normal answer.
+  <a href="/docs">API</a></footer>
+<script src="/static/app.js"></script>
+</body>
+</html>

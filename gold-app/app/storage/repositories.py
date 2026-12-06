@@ -10,7 +10,15 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.domain.enums import INSTRUMENT, ExitReason, Granularity, OrderStatus, PositionStatus, Side
-from app.domain.models import BacktestRunRow, CandleRow, DecisionRow, OrderRow, PositionRow, SafetyEventRow
+from app.domain.models import (
+    BacktestRunRow,
+    CandleRow,
+    ControlRow,
+    DecisionRow,
+    OrderRow,
+    PositionRow,
+    SafetyEventRow,
+)
 from app.domain.schemas import AgentOpinion, OrderRequest, OrderResult, PositionView, RiskDecision, TradeProposal
 
 OHLCV = ["open", "high", "low", "close", "volume"]
@@ -156,9 +164,44 @@ class PositionRepository:
         return float(self.s.scalar(select(func.coalesce(func.sum(PositionRow.unrealized_pnl), 0.0)).where(
             PositionRow.status == PositionStatus.OPEN.value)) or 0.0)
 
+    def losing_streak(self) -> tuple[int, datetime | None]:
+        """Losing trades in a row, counted back from the newest closed one, and when the newest loss closed."""
+        rows = self.s.execute(select(PositionRow.realized_pnl, PositionRow.closed_at).where(
+            PositionRow.status == PositionStatus.CLOSED.value).order_by(PositionRow.closed_at.desc()).limit(50)).all()
+        n = 0
+        for pnl, _ in rows:
+            if pnl > 0:
+                break
+            n += 1
+        return n, (rows[0][1] if n else None)
+
     def closed(self) -> list[PositionView]:
         return [_view(r) for r in self.s.scalars(select(PositionRow).where(
             PositionRow.status == PositionStatus.CLOSED.value).order_by(PositionRow.closed_at))]
+
+
+class Controls:
+    """Dashboard switches. PAUSE stops new demo orders (monitoring continues); it never enables anything."""
+
+    PAUSE = "orders_paused"
+
+    def __init__(self, s: Session) -> None:
+        self.s = s
+
+    def get(self, key: str, default: str = "") -> str:
+        row = self.s.get(ControlRow, key)
+        return row.value if row is not None else default
+
+    def set(self, key: str, value: str) -> None:
+        row = self.s.get(ControlRow, key)
+        if row is None:
+            self.s.add(ControlRow(key=key, value=value))
+        else:
+            row.value = value
+        self.s.flush()
+
+    def paused(self) -> bool:
+        return self.get(self.PAUSE, "false") == "true"
 
 
 class SafetyLog:

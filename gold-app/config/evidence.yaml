@@ -1,0 +1,8 @@
+# The finish line, written down BEFORE the results: the gold app counts as "proven enough to keep going" only when
+# every line below is true. Even then it is evidence about the past, not a promise.
+
+backtest_verdict: PASSES          # the daily backtest on the longest history: 30+ trades, profit, both halves
+robustness_verdict: STURDY        # nearby settings also make money and the luck test is below 10%
+min_paper_trades: 30              # closed demo trades in this app (paper mode)
+min_paper_pnl_usd: 0              # demo profit after costs must be above this
+max_win_rate_gap: 0.15            # paper win rate no more than 15 points below the backtest's

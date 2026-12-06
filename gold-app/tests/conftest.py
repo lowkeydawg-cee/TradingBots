@@ -20,7 +20,8 @@ from app.settings import Settings
 from app.storage.database import _engines
 
 ENV_KEYS = ["TRADING_MODE", "DEMO_TRADING", "TRADING_ENABLED", "DATABASE_URL", "MARKET_DATA_SOURCE", "MARKET_DATA_CSV",
-            "EXECUTOR", "GRANULARITY", "OANDA_PRACTICE_API_URL", "OANDA_DEMO_TOKEN", "OANDA_DEMO_ACCOUNT_ID"]
+            "EXECUTOR", "GRANULARITY", "OANDA_PRACTICE_API_URL", "OANDA_DEMO_TOKEN", "OANDA_DEMO_ACCOUNT_ID",
+            "GOLD_APP_PASSWORD", "NTFY_TOPIC", "NTFY_SERVER", "SIBLING_ENV", "WATCH_ONLY"]
 
 
 @pytest.fixture(autouse=True)
@@ -33,7 +34,8 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
 def make_settings(tmp_path: Path) -> Callable[..., Settings]:
     def _make(**kw: Any) -> Settings:
         base: dict[str, Any] = {"DATABASE_URL": os.environ.get("TEST_DATABASE_URL")
-                                or f"sqlite:///{tmp_path / 'gold.db'}", "LOG_JSON": False}
+                                or f"sqlite:///{tmp_path / 'gold.db'}", "LOG_JSON": False,
+                                "SIBLING_ENV": str(tmp_path / "no-sibling.env")}
         base.update(kw)
         return Settings(_env_file=None, **base)  # type: ignore[call-arg]
     return _make

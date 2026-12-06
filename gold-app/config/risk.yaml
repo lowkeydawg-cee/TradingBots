@@ -15,3 +15,5 @@ min_units: 1
 max_units: 100                  # ounces
 max_notional_usd: 60000         # units x price
 min_score: 0.30                 # agreement score from the agents, 0-1; below this the answer is NO_TRADE
+max_losing_streak: 4            # after this many losing trades in a row, new orders pause ...
+streak_cooldown_bars: 6         # ... for this many candles after the last loss, then the app may trade again

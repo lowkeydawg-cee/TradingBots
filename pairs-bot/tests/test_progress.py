@@ -214,7 +214,7 @@ def test_progress_page_renders(dbs, monkeypatch):
     assert not at.exception
     assert [s.value for s in at.subheader] == ["The ladder", "Expected vs actual", "All bots together, demo money",
                                               "Changes and whether they helped"]
-    assert any("Gold desk" in m.value and "pg-cell on" in m.value for m in at.markdown)
+    assert any("Gold app" in m.value and "pg-cell on" in m.value for m in at.markdown)
 
 
 def test_empty_db_paths_in_env_mean_the_defaults(monkeypatch, tmp_path):
@@ -234,3 +234,17 @@ def test_placeholder_alpaca_keys_mean_keyless_crypto_prices():
     from watcher import real_keys
     assert not real_keys("PK...", "...") and not real_keys("", "") and not real_keys("PKABC", "x")
     assert real_keys("PKABCDEFGHIJ1234", "s3cr3tS3cr3tS3cr3t")
+
+
+def test_gold_app_worker_counts_as_alive(dbs, monkeypatch, tmp_path):
+    from datetime import UTC, datetime
+
+    from heartbeat import gold_app_or_desk_seen
+    beat = tmp_path / "worker_heartbeat.txt"
+    beat.write_text(datetime(2026, 12, 6, 12, 0, tzinfo=UTC).isoformat() + "\n")
+    monkeypatch.setenv("GOLD_APP_HEARTBEAT", str(beat))
+    t = datetime(2026, 12, 6, 12, 0, tzinfo=UTC).timestamp()
+    assert pg.gold_app_seen() == t and pg.last_seen(pg.paths())["gold"] == t
+    assert gold_app_or_desk_seen(dbs["GOLD_DB_PATH"]) == t
+    beat.write_text("garbage")
+    assert pg.gold_app_seen() is None

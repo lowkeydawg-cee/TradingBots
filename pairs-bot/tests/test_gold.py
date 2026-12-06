@@ -225,22 +225,14 @@ def test_big_event_alert_goes_out_once():
 
 
 # -- the page -------------------------------------------------------------------------------------------------------------
-def test_gold_page_renders_from_the_database(tmp_path, monkeypatch):
+def test_gold_page_points_to_the_gold_app(monkeypatch):
     from streamlit.testing.v1 import AppTest
-    db = str(tmp_path / "gold.db")
-    c = g.connect(db)
-    desk = GoldDesk(c, g.SimGold(end=pd.Timestamp("2026-12-03 08:00", tz="UTC")), Quiet(), fetch_news=False)
-    asyncio.run(desk.step(pd.Timestamp("2026-12-03 08:01", tz="UTC").timestamp()))
-    c.close()
-    monkeypatch.setenv("GOLD_DB_PATH", db)
     monkeypatch.delenv("DASHBOARD_PASSWORD", raising=False)
     at = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "pages" / "2_Gold_desk.py"),
                            default_timeout=60).run()
     assert not at.exception
-    assert any("Gold desk" in m.value for m in at.markdown)
-    assert [t.label for t in at.tabs] == ["Track record", "Tested on past gold", "Big events", "Gold news",
-                                          "All timeframes"]
-    assert any("no demo account is connected" in m.value for m in at.markdown)  # no broker: never claims to trade
+    assert at.title[0].value == "Gold has moved to the gold app"
+    assert any(":8010/" in m.value for m in at.markdown)
 
 
 # -- validation on past gold -------------------------------------------------------------------------------------------

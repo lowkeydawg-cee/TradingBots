@@ -107,6 +107,15 @@ class SafetyEventRow(Base):
     detail: Mapped[dict[str, Any]] = mapped_column(default=dict)
 
 
+class ControlRow(Base):
+    """Switches set from the dashboard. They can only make the app safer than its .env allows."""
+
+    __tablename__ = "controls"
+    key: Mapped[str] = mapped_column(String(32), primary_key=True)
+    value: Mapped[str] = mapped_column(String(64))
+    updated_at: Mapped[datetime] = mapped_column(default=_now, onupdate=_now)
+
+
 class BacktestRunRow(Base):
     __tablename__ = "backtest_runs"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

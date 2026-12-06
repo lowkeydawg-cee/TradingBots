@@ -16,10 +16,10 @@ passes is a reason to paper trade, never a promise.
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e ".[dev]"
 cp .env.example .env            # then set DATABASE_URL=sqlite:///./data/gold.db
-make check                      # ruff + mypy + 84 tests
+make check                      # ruff + mypy + the tests
 python scripts/run_backtest.py --granularity D        # downloads free Yahoo prices (GC=F)
 python scripts/run_paper_worker.py --once             # one decision, written to the journal
-uvicorn app.main:app --port 8000                      # dashboard at http://127.0.0.1:8000
+uvicorn app.main:app --port 8000                      # interactive dashboard at http://127.0.0.1:8000
 ```
 
 ## Quick start with Docker (PostgreSQL)
@@ -28,6 +28,16 @@ uvicorn app.main:app --port 8000                      # dashboard at http://127.
 cp .env.example .env
 docker compose up -d --build    # db + api (port 8000, this machine only) + worker
 ```
+
+## The dashboard
+
+A live page (no page reloads, refreshes every 30 seconds) with a zoomable candle chart, Analyze now, Pause/Resume,
+Close all, the journal, past-prices tests and a robustness check you run from the page, the finish line, and the
+safety log. It needs a password from any other device (`GOLD_APP_PASSWORD`, see docs/operations.md). On Saint's
+laptop it runs always on port 8010, installed by `pairs-bot/linux/setup.sh`.
+
+Rules added in 1.1: after 4 losing demo trades in a row, new orders pause for 6 candles (backtests apply the same
+rule); phone alerts through ntfy; this week's high-impact US events feed the news windows.
 
 ## Modes
 

@@ -26,6 +26,20 @@ OANDA_PRACTICE_HOST = "api-fxpractice.oanda.com"
 OANDA_PRACTICE_URL = f"https://{OANDA_PRACTICE_HOST}"
 
 
+def _read_env(path: Path) -> dict[str, str]:
+    """KEY=value lines of another .env (comments and quotes stripped). Missing file: empty."""
+    out: dict[str, str] = {}
+    try:
+        for line in Path(path).read_text().splitlines():
+            if "=" in line and not line.lstrip().startswith("#"):
+                k, v = line.split("=", 1)
+                v = v.split(" #", 1)[0].strip().strip('"').strip("'")
+                out[k.strip()] = v
+    except OSError:
+        pass
+    return out
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ROOT / ".env", env_file_encoding="utf-8", extra="ignore",
                                       case_sensitive=False)
@@ -51,6 +65,24 @@ class Settings(BaseSettings):
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
     log_json: bool = Field(default=True, alias="LOG_JSON")
 
+    # dashboard access and phone alerts. Empty values fall back to the pairs-bot .env next door (same laptop).
+    dashboard_password: SecretStr = Field(default=SecretStr(""), alias="GOLD_APP_PASSWORD")
+    ntfy_topic: SecretStr = Field(default=SecretStr(""), alias="NTFY_TOPIC")
+    ntfy_server: str = Field(default="https://ntfy.sh", alias="NTFY_SERVER")
+    sibling_env: Path = Field(default=ROOT.parent / "pairs-bot" / ".env", alias="SIBLING_ENV")
+
+    def model_post_init(self, __context: object) -> None:
+        """Borrow the dashboard password and ntfy topic from pairs-bot/.env when this app's .env has none."""
+        if self.dashboard_password.get_secret_value() and self.ntfy_topic.get_secret_value():
+            return
+        other = _read_env(self.sibling_env)
+        if not self.dashboard_password.get_secret_value() and other.get("DASHBOARD_PASSWORD"):
+            object.__setattr__(self, "dashboard_password", SecretStr(other["DASHBOARD_PASSWORD"]))
+        if not self.ntfy_topic.get_secret_value() and other.get("NTFY_TOPIC"):
+            object.__setattr__(self, "ntfy_topic", SecretStr(other["NTFY_TOPIC"]))
+            if other.get("NTFY_SERVER"):
+                object.__setattr__(self, "ntfy_server", other["NTFY_SERVER"])
+
     # -- derived, after validation -----------------------------------------------------------------
     @property
     def mode(self) -> TradingMode:
@@ -75,7 +107,9 @@ class Settings(BaseSettings):
                 "orders_allowed": self.orders_allowed, "executor": self.executor,
                 "market_data_source": self.market_data_source, "granularity": self.granularity.value,
                 "database": f"{db.scheme}://{db.hostname or ''}{db.path}",
-                "oanda_token_set": bool(self.oanda_demo_token.get_secret_value())}
+                "oanda_token_set": bool(self.oanda_demo_token.get_secret_value()),
+                "password_set": bool(self.dashboard_password.get_secret_value()),
+                "phone_alerts": bool(self.ntfy_topic.get_secret_value())}
 
 
 def validate_startup(s: Settings) -> Settings:

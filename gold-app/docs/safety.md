@@ -19,3 +19,8 @@ Every rule below has a test in `tests/safety/test_safety_rules.py`. If one fails
 | Emergency flatten closes demo positions only | `monitoring_worker.flatten_paper`, `POST /trades/flatten-paper?confirm=true` |
 | AI output must pass strict JSON validation and can only confirm or veto | `schemas.parse_ai_proposal`, `reviewer_agent.ai_check` |
 | Secrets never logged (tokens, passwords, Authorization headers, URL passwords) | `logging_config.scrub` |
+| Pause after 4 losing demo trades in a row, for 6 candles after the last loss (backtests too) | `risk_engine.streak_pause_until`, `backtesting/engine.py`, `config/risk.yaml` |
+| Dashboard pause switch stops new orders; no page can turn trading on | `POST /api/control/pause`, `Controls`, `risk_engine` |
+| Dashboard needs a password from other devices; without one it answers this machine only | `api/auth.py` |
+| Buttons (POST) need the page's own `X-Requested-With: gold-app` header | `api/auth.py` |
+| The ntfy topic and the password are never logged or shown | `notify.py`, `Settings.safe_summary` |
