@@ -21,6 +21,12 @@ from main import PairsBot  # noqa: E402
 from sim import SimBroker, SimMarket, SimMarketData  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _no_real_gold_app(monkeypatch, tmp_path):
+    """The laptop's running gold app writes gold-app/data/worker_heartbeat.txt; tests must not see it."""
+    monkeypatch.setenv("GOLD_APP_HEARTBEAT", str(tmp_path / "no-gold-app-heartbeat.txt"))
+
+
 @pytest.fixture
 def cfg(tmp_path):
     def _make(**overrides):

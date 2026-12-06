@@ -19,7 +19,7 @@ from app.domain.schemas import OrderRequest, Quote, RiskDecision
 from app.logging_config import get_logger
 from app.risk.risk_engine import RiskContext
 from app.storage.database import session_scope
-from app.storage.repositories import JournalRepository, OrderRepository, PositionRepository, SafetyLog
+from app.storage.repositories import Controls, JournalRepository, OrderRepository, PositionRepository, SafetyLog
 
 log = get_logger("signal_worker")
 
@@ -46,11 +46,13 @@ def risk_context(c: Container, now: datetime, quote: Quote | None, assumed: bool
         pos = PositionRepository(s)
         open_n, pnl_today = len(pos.open()), pos.realized_since(midnight) + pos.unrealized()
         trades_today = OrderRepository(s).filled_since(midnight)
+        streak, last_loss = pos.losing_streak()
+        paused = Controls(s).paused()
     st = c.settings
     return RiskContext(now=now, mode=st.mode, demo_confirmed=st.demo_confirmed, trading_enabled=st.trading_enabled,
                        quote=quote, quote_is_assumed=assumed, last_candle_close=last_close,
                        granularity=st.granularity, atr=atr, open_positions=open_n, trades_today=trades_today,
-                       pnl_today=pnl_today)
+                       pnl_today=pnl_today, losing_streak=streak, last_loss_at=last_loss, paused_by_user=paused)
 
 
 def run_once(c: Container, now: datetime | None = None, quote: Quote | None = None,
@@ -82,11 +84,28 @@ def run_once(c: Container, now: datetime | None = None, quote: Quote | None = No
                                     client_order_id=risk.client_order_id)
     with session_scope(c.sessions) as s:
         JournalRepository(s).record(proposal, opinions, risk, c.settings.mode.value)
+    if c.signals.is_trade(proposal):
+        alert(c, proposal, risk, order_result)
     out = {"status": "decided", "proposal_id": proposal.proposal_id, "decision": proposal.decision.value,
            "score": proposal.score, "risk": risk.model_dump() if risk else None, "order": order_result}
     log.info("decision", **{k: v for k, v in out.items() if k != "risk"},
              risk_reasons=risk.reasons if risk else [])
     return out
+
+
+def alert(c: Container, proposal: Any, risk: RiskDecision | None, order: dict[str, Any] | None) -> None:
+    """One phone alert per BUY/SELL proposal: the advice, its levels, and what the risk engine did with it."""
+    side = proposal.decision.value
+    levels = f"entry {proposal.entry:,.2f}, stop {proposal.stop_loss:,.2f}, target {proposal.take_profit:,.2f}"
+    if order and order.get("status") == OrderStatus.FILLED.value:
+        verdict = f"DEMO order filled at {order.get('fill_price'):,.2f}, {order.get('units'):g} oz"
+    elif risk is not None and risk.approved:
+        verdict = "risk check passed (research mode: advice only, no order)"
+    else:
+        verdict = "not placed: " + "; ".join((risk.reasons if risk else [])[:3])
+    c.notifier.send(f"Gold {side} {proposal.granularity.value} (score {proposal.score:.2f})",
+                    f"{levels}\n{verdict}\nScore = how much the agents agree, not a chance of profit.",
+                    priority="high" if order else "default", tags="chart_with_upwards_trend")
 
 
 def place(c: Container, proposal_id: str, risk: RiskDecision, proposal: Any, quote: Quote) -> dict[str, Any]:

@@ -90,6 +90,14 @@ def run_backtest(df: pd.DataFrame, granularity: Granularity, limits: RiskLimits,
     balance = starting_balance
     pos: dict | None = None
     day_trades: dict[object, int] = {}
+    streak, last_loss_i = 0, -10**9                 # same losing-streak pause as the live risk engine
+
+    def _count(pnl: float, i: int) -> None:
+        nonlocal streak, last_loss_i
+        if pnl > 0:
+            streak = 0
+        else:
+            streak, last_loss_i = streak + 1, i
     for i in range(len(df)):
         # 1. manage the open position on this candle
         if pos is not None:
@@ -110,6 +118,7 @@ def run_backtest(df: pd.DataFrame, granularity: Granularity, limits: RiskLimits,
                 exit_price -= s * half
                 pnl = round(s * (exit_price - pos["entry"]) * pos["units"], 2)
                 balance += pnl
+                _count(pnl, i)
                 trades.append((pos["signal_time"], idx[pos["i"]], idx[i], "BUY" if s > 0 else "SELL", pos["units"],
                                pos["entry"], exit_price, pos["stop"], pos["target"], pnl,
                                pnl / pos["risk"] if pos["risk"] else 0.0, reason, i - pos["i"] + 1))
@@ -122,7 +131,8 @@ def run_backtest(df: pd.DataFrame, granularity: Granularity, limits: RiskLimits,
             entry = o[i] + s * (half + costs.slippage_usd)
             dist = s * (entry - stop)
             ok = (math.isfinite(stop) and math.isfinite(target) and dist > 0 and s * (target - entry) > 0
-                  and day_trades.get(day, 0) < limits.max_trades_per_day)
+                  and day_trades.get(day, 0) < limits.max_trades_per_day
+                  and not (streak >= limits.max_losing_streak and i - last_loss_i <= limits.streak_cooldown_bars))
             if ok and math.isfinite(a) and a > 0:
                 ok = limits.min_stop_atr <= dist / a <= limits.max_stop_atr
             if ok:
@@ -139,6 +149,7 @@ def run_backtest(df: pd.DataFrame, granularity: Granularity, limits: RiskLimits,
                         exit_price = stop - s * (costs.slippage_usd + half)
                         pnl = round(s * (exit_price - entry) * units, 2)
                         balance += pnl
+                        _count(pnl, i)
                         trades.append((idx[i - 1], idx[i], idx[i], "BUY" if s > 0 else "SELL", units, entry,
                                        exit_price, stop, target, pnl, pnl / pos["risk"], "STOP", 1))
                         pos = None

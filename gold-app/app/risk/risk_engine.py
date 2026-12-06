@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from app.domain.enums import Decision, Granularity, TradingMode
 from app.domain.errors import OrderRejectedError
@@ -35,11 +35,22 @@ class RiskContext:
     open_positions: int
     trades_today: int
     pnl_today: float                          # realized + unrealized, demo dollars, since 00:00 UTC
+    losing_streak: int = 0                    # losing demo trades in a row, newest first
+    last_loss_at: datetime | None = None      # when the newest of those losses closed
+    paused_by_user: bool = False              # the dashboard's "pause new orders" switch
 
 
 class RiskEngine:
     def __init__(self, limits: RiskLimits, instrument: Instrument, blackout: NewsBlackout) -> None:
         self.limits, self.instrument, self.blackout = limits, instrument, blackout
+
+    def streak_pause_until(self, ctx: RiskContext) -> datetime | None:
+        """End of the losing-streak pause, or None when not paused."""
+        L = self.limits
+        if ctx.losing_streak < L.max_losing_streak or ctx.last_loss_at is None:
+            return None
+        end = ctx.last_loss_at + timedelta(seconds=L.streak_cooldown_bars * ctx.granularity.seconds)
+        return end if ctx.now < end else None
 
     def check(self, p: TradeProposal, ctx: RiskContext) -> RiskDecision:
         L = self.limits
@@ -54,6 +65,11 @@ class RiskEngine:
             fails.append("DEMO_TRADING is not exactly true")
         if not ctx.trading_enabled:
             fails.append("kill switch: TRADING_ENABLED=false")
+        if ctx.paused_by_user:
+            fails.append("new orders paused from the dashboard")
+        pause_end = self.streak_pause_until(ctx)
+        if pause_end is not None:
+            fails.append(f"paused after {ctx.losing_streak} losses in a row, until {pause_end:%Y-%m-%d %H:%M} UTC")
 
         # 2. account limits
         if ctx.pnl_today <= -L.max_daily_loss_usd:

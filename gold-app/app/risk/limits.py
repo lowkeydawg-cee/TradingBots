@@ -27,6 +27,8 @@ class RiskLimits(BaseModel):
     max_units: float = Field(gt=0)
     max_notional_usd: float = Field(gt=0)
     min_score: float = Field(ge=0, le=1)
+    max_losing_streak: int = Field(default=4, ge=1)       # losses in a row that pause new orders
+    streak_cooldown_bars: float = Field(default=6, ge=0)   # candles to wait after that last loss
 
     @model_validator(mode="after")
     def _order(self) -> RiskLimits:

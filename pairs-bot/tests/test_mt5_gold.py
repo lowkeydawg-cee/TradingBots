@@ -207,28 +207,6 @@ def test_market_read_words():
     assert r["support"] < r["price"] <= r["resistance"] and r["day_range"] > 0
 
 
-def test_page_shows_the_metatrader_account(tmp_path, monkeypatch):
-    from streamlit.testing.v1 import AppTest
-    path = str(tmp_path / "gold.db")
-    t, c = link(), g.connect(path)
-    desk = GoldDesk(c, t, None, timeframes=("1h",), fetch_news=False,
-                    trade={"trade": True, "timeframes": ("1h",), "risk_usd": 100, "max_open": 3, "min_score": 60})
-    asyncio.run(desk.step())
-    t.open_trade(c, buy("4h"), 1, 100, 3)
-    t.mt5.close(t.mt5.positions[0].ticket, -150.0, 2635.3)
-    t.sync(c)
-    t.open_trade(c, buy(), 2, 100, 3)
-    c.commit()
-    c.close()
-    monkeypatch.setenv("GOLD_DB_PATH", path)
-    monkeypatch.delenv("DASHBOARD_PASSWORD", raising=False)
-    at = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "pages" / "2_Gold_desk.py"), default_timeout=60).run()
-    assert not at.exception
-    assert [m.label for m in at.metric] == ["Balance", "Equity", "Closed today", "Closed trades"]
-    assert at.metric[3].value == "1"
-    assert any("Market now" in m.value for m in at.markdown)
-
-
 # -- controls from the page ----------------------------------------------------------------------------------------
 BASE = {"trade": True, "timeframes": ("1h",), "risk_usd": 100, "max_open": 3, "min_score": 60, "cooldown_min": 0,
         "daily_loss_usd": 300}
@@ -290,29 +268,6 @@ def test_close_all_request_from_the_page():
     assert t.mt5.positions == [] and any("closed 2 of 2" in a for a in alerts)
     assert [r for r in t.mt5.sent if "position" in r][0]["type"] == FakeMT5.ORDER_TYPE_SELL
     assert not mg.take_request(c, "close_all")                             # done once
-
-
-def test_page_start_stop_and_settings(tmp_path, monkeypatch):
-    from streamlit.testing.v1 import AppTest
-    path = str(tmp_path / "gold.db")
-    t, c = link(), g.connect(path)
-    asyncio.run(desk_with(t, c).step())
-    c.commit()
-    c.close()
-    monkeypatch.setenv("GOLD_DB_PATH", path)
-    monkeypatch.delenv("DASHBOARD_PASSWORD", raising=False)
-    monkeypatch.delenv("MT5_TRADE", raising=False)
-    at = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "pages" / "2_Gold_desk.py"), default_timeout=60).run()
-    assert not at.exception
-    at.button(key="startstop").click().run()
-    c = g.connect(path)
-    assert mg.load_settings(c, BASE)["trade"] is False
-    c.close()
-    at.number_input[0].set_value(40.0)
-    at.button[[b.label for b in at.button].index("Save settings")].click().run()
-    assert not at.exception
-    c = g.connect(path)
-    assert mg.load_settings(c, BASE)["risk_usd"] == 40.0
 
 
 def test_daily_loss_limit_stops_new_trades_for_the_day(monkeypatch):

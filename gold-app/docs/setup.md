@@ -2,6 +2,9 @@
 
 ## Ubuntu laptop, no Docker
 
+On Saint's laptop `bash pairs-bot/linux/setup.sh` does all of this and runs the app as two services (see
+operations.md). By hand:
+
 ```bash
 cd gold-app
 python3 -m venv .venv && . .venv/bin/activate
@@ -27,4 +30,5 @@ inside the app at the bid/ask. To use an OANDA practice account instead (where O
 - `yahoo` (default): free COMEX gold futures (GC=F), delayed. Futures sit a few dollars away from spot, and the
   spread is an assumption (`config/instruments.yaml`), so quotes are marked as assumed and checked conservatively.
 - `oanda`: OANDA practice pricing with a real bid/ask.
+- `stooq` spot gold (daily only), used by the dashboard's past-prices test when "Spot gold" is picked.
 - `csv`: a file with `time,open,high,low,close[,volume]` (UTC). `scripts/seed_demo_data.py` writes a made-up one.

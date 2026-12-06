@@ -73,7 +73,7 @@ if grep -Eq '^ALPACA_API_KEY=[A-Za-z0-9]{10,}' .env; then
   sed -i 's| --universe crypto||' "$HOME/.config/systemd/user/trading-watcher.service" 2>/dev/null || true
   systemctl --user daemon-reload
 fi
-systemctl --user restart trading-watcher gold-desk trading-heartbeat trading-dashboard
+systemctl --user restart trading-watcher trading-heartbeat trading-dashboard gold-app-api gold-app-worker
 if is_set NTFY_TOPIC; then
   curl -fsS -d "Trading bots: phone alerts work. Demo money only." "https://ntfy.sh/$(get NTFY_TOPIC)" >/dev/null 2>&1 &&
     echo "Sent a test alert to your phone." || echo "Couldn't send the test alert (no internet?)."

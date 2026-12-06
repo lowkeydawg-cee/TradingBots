@@ -13,6 +13,7 @@ from app.domain.enums import TradingMode
 from app.execution.base import Executor
 from app.market_data.base import CsvProvider, MarketDataProvider
 from app.market_data.candle_service import CandleService
+from app.notify import Notifier
 from app.risk.limits import Instrument, RiskLimits, load_instrument, load_limits
 from app.risk.news_blackout import NewsBlackout
 from app.risk.risk_engine import RiskEngine
@@ -33,6 +34,7 @@ class Container:
     signals: SignalEngine
     risk: RiskEngine
     executor: Executor | None
+    notifier: Notifier
 
 
 def build_provider(s: Settings, instrument: Instrument) -> MarketDataProvider:
@@ -71,4 +73,4 @@ def build(settings: Settings, provider: MarketDataProvider | None = None, create
     provider = provider or build_provider(s, instrument)
     return Container(s, sessions, limits, instrument, blackout, provider, CandleService(provider, sessions),
                      SignalEngine(limits, blackout), RiskEngine(limits, instrument, blackout),
-                     build_executor(s, sessions))
+                     build_executor(s, sessions), Notifier(s))

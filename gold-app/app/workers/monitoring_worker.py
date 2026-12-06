@@ -31,12 +31,24 @@ def run_once(c: Container, now: datetime | None = None) -> dict[str, Any]:
         for p, pnl, reason in c.executor.update(quote, hi, lo, now):
             closed.append({"position_id": p.position_id, "pnl": pnl, "reason": reason.value})
             log.info("position_closed", position_id=p.position_id, pnl=pnl, reason=reason.value)
+            c.notifier.send(f"Gold demo {p.side.value} closed: {reason.value}",
+                            f"{p.units:g} oz from {p.entry_price:,.2f} to {(p.exit_price or 0):,.2f}: ${pnl:+,.2f}")
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
     with session_scope(c.sessions) as s:
         pos = PositionRepository(s)
         today = pos.realized_since(midnight) + pos.unrealized()
+        streak, _ = pos.losing_streak()
         if today <= -c.limits.max_daily_loss_usd:
             SafetyLog(s).log("daily_loss_limit", f"demo loss today ${today:,.2f}: no new orders until tomorrow")
+            if closed:
+                c.notifier.send("Gold: daily loss limit hit", f"Demo loss today ${today:,.2f}. No new orders today.",
+                                priority="high")
+        if closed and streak >= c.limits.max_losing_streak and any(x["pnl"] <= 0 for x in closed):
+            SafetyLog(s).log("losing_streak_pause", f"{streak} losses in a row: new orders pause for "
+                             f"{c.limits.streak_cooldown_bars:g} candles")
+            c.notifier.send(f"Gold paused: {streak} losses in a row",
+                            f"New demo orders pause for {c.limits.streak_cooldown_bars:g} candles. "
+                            "It keeps watching and journaling.", priority="high")
     report = reconcile(c.executor, c.sessions)
     return {"closed": closed, "pnl_today": round(today, 2), "reconciliation_ok": report.ok,
             "differences": report.differences}

@@ -23,6 +23,7 @@ import os
 import sqlite3
 import subprocess
 import time
+from datetime import datetime
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -49,7 +50,7 @@ RULE_TEXT = [
 
 # How long each bot may stay quiet before its light goes red (it writes at least this often while running)
 QUIET_MINUTES = {"gold": 15, "pairs": 45, "longonly": 5 * 60}
-NAMES = {"gold": "Gold desk", "pairs": "Pairs bot", "longonly": "Long-only"}
+NAMES = {"gold": "Gold app", "pairs": "Pairs bot", "longonly": "Long-only"}
 
 # Past-prices tests run before this file existed, recorded so the ladder starts from the truth (2026-11-06 runs)
 KNOWN_TESTS = [
@@ -147,11 +148,25 @@ def paths(env: dict | None = None) -> dict[str, str]:
             "progress": env.get("PROGRESS_DB_PATH") or str(HERE / "progress.db")}
 
 
+GOLD_APP_HEARTBEAT = HERE.parent / "gold-app" / "data" / "worker_heartbeat.txt"
+
+
+def gold_app_seen(path: Path | str | None = None) -> float | None:
+    """When the gold app's worker (gold-app/scripts/run_paper_worker.py) last finished a pass, as a Unix time."""
+    path = path or os.environ.get("GOLD_APP_HEARTBEAT") or GOLD_APP_HEARTBEAT
+    try:
+        return datetime.fromisoformat(Path(path).read_text().strip()).timestamp()
+    except (OSError, ValueError):
+        return None
+
+
 def last_seen(dbs: dict[str, str]) -> dict[str, float | None]:
     g, p = _ro(dbs["gold"]), _ro(dbs["pairs"])
     try:
         one = lambda rows: rows[0][0] if rows and rows[0][0] is not None else None
-        return {"gold": one(_q(g, "SELECT ts FROM gold_heartbeat WHERE id = 1")),
+        old = one(_q(g, "SELECT ts FROM gold_heartbeat WHERE id = 1"))      # the retired gold desk
+        new = gold_app_seen()
+        return {"gold": max((t for t in (old, new) if t is not None), default=None),
                 "pairs": one(_q(p, "SELECT MAX(ts) FROM opportunities")),
                 "longonly": one(_q(p, "SELECT MAX(ts) FROM long_decisions"))}
     finally:

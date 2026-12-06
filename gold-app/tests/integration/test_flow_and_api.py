@@ -75,7 +75,8 @@ def test_stale_data_gives_no_trade(make_container) -> None:  # type: ignore[no-u
 def client(make_container):  # type: ignore[no-untyped-def]
     c = make_container()
     market_worker.run_once(c)
-    with TestClient(create_app(c)) as tc:
+    with TestClient(create_app(c), client=("127.0.0.1", 50000),
+                    headers={"X-Requested-With": "gold-app"}) as tc:
         yield tc
 
 
