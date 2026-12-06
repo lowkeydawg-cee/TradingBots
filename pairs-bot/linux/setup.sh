@@ -64,9 +64,9 @@ UNIT
 unit trading-watcher   "Trading watcher (demo shadow trades)"  "$APP/.venv/bin/python watcher.py $WATCH_ARGS"
 unit trading-heartbeat "Trading heartbeat (phone alerts)"      "$APP/.venv/bin/python heartbeat.py"
 unit trading-dashboard "Trading dashboard on port 8501"        "$APP/.venv/bin/python -m streamlit run app.py --server.port 8501 --server.headless true"
-# The gold app: dashboard on port 8010 (every address, IPv4 and IPv6, so the phone reaches it over Tailscale;
+# The gold app: dashboard on port 8010 (one socket for IPv4 and IPv6, so the phone reaches it over Tailscale;
 # without a password it only answers this laptop) and the worker that decides once per candle.
-unit gold-app-api      "Gold app dashboard on port 8010"       "$GOLD/.venv/bin/uvicorn app.main:app --host :: --port 8010" "$GOLD"
+unit gold-app-api      "Gold app dashboard on port 8010"       "$GOLD/.venv/bin/python scripts/serve.py --port 8010" "$GOLD"
 unit gold-app-worker   "Gold app worker (one decision per candle)" "$GOLD/.venv/bin/python scripts/run_paper_worker.py" "$GOLD"
 # Retired: the old gold desk (gold_watch.py, replaced by the gold app) and the temporary preview services
 for old in gold-desk gold-app-preview gold-app-preview6; do

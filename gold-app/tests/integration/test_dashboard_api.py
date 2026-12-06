@@ -92,3 +92,15 @@ def test_pause_and_resume_are_logged(local: TestClient) -> None:
     assert local.post("/api/control/resume").json() == {"paused": False}
     assert local.post("/api/control/enable-trading").status_code == 404   # no button can switch trading on
     assert local.get("/api/equity").json()["points"] == []
+
+
+def test_news_shows_calendar_events_and_each_recurring_window_once(local: TestClient, monkeypatch, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from datetime import UTC, datetime, timedelta
+
+    from app.workers import news_worker
+    cal = tmp_path / "calendar.csv"
+    soon = (datetime.now(UTC) + timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cal.write_text(f"time_utc,title,minutes_before,minutes_after\n{soon},CPI m/m,30,60\n")
+    monkeypatch.setattr(news_worker, "CALENDAR", cal)
+    names = [w["name"] for w in local.get("/api/overview").json()["news"]["upcoming"]]
+    assert "CPI m/m" in names and len(names) == len(set(names))

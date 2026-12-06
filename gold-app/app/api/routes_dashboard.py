@@ -21,10 +21,11 @@ from app.domain.errors import GoldAppError
 from app.reporting.evidence import finish_line
 from app.reporting.performance_report import paper_performance
 from app.reporting.trade_journal import journal, positions
+from app.risk.news_blackout import NewsBlackout
 from app.storage.database import session_scope
 from app.storage.repositories import BacktestRepository, Controls, PositionRepository, SafetyLog
 from app.strategy.gold_breakout import NAME, BreakoutParams
-from app.workers import alive, signal_worker
+from app.workers import alive, news_worker, signal_worker
 
 router = APIRouter(prefix="/api", tags=["dashboard"])
 _heavy = threading.Lock()                       # one backtest or robustness run at a time
@@ -71,6 +72,18 @@ def _gran(value: str | None, c: Container) -> Granularity:
         raise HTTPException(400, f"timeframe must be one of {[g.value for g in Granularity]}") from exc
 
 
+def _next_windows(c: Container, now: datetime, days: int = 7) -> list[dict[str, str]]:
+    """The coming week's windows, each recurring one (daily rollover...) only once, events always."""
+    seen: set[str] = set()
+    out = []
+    for w in c.blackout.upcoming(now, 24 * days):
+        if w.name in seen:
+            continue
+        seen.add(w.name)
+        out.append({"name": w.name, "start": w.start.isoformat(), "end": w.end.isoformat()})
+    return out[:10]
+
+
 @router.get("/overview")
 def overview(c: Container = Depends(container)) -> dict[str, Any]:
     g, now = c.settings.granularity, datetime.now(UTC)
@@ -81,6 +94,8 @@ def overview(c: Container = Depends(container)) -> dict[str, Any]:
         safety = [{"time": r.time.isoformat(), "kind": r.kind, "message": r.message} for r in SafetyLog(s).latest(8)]
     ctx = signal_worker.risk_context(c, now, None, True, None, None)
     pause_until = c.risk.streak_pause_until(ctx)
+    fresh = NewsBlackout.from_files(c.settings.news_blackouts_config, news_worker.CALENDAR)   # the worker refreshes it
+    c.blackout.recurring, c.blackout.events = fresh.recurring, fresh.events
     window = c.blackout.active(now)
     latest = journal(c.sessions, 1)
     return {
@@ -95,9 +110,7 @@ def overview(c: Container = Depends(container)) -> dict[str, Any]:
                    "paused_until": pause_until.isoformat() if pause_until else None},
         "today": {"pnl": round(ctx.pnl_today, 2), "trades": ctx.trades_today, "open_positions": ctx.open_positions,
                   "max_daily_loss": c.limits.max_daily_loss_usd, "max_trades": c.limits.max_trades_per_day},
-        "news": {"active": window.name if window else None,
-                 "upcoming": [{"name": w.name, "start": w.start.isoformat(), "end": w.end.isoformat()}
-                              for w in c.blackout.upcoming(now, 72)][:6]},
+        "news": {"active": window.name if window else None, "upcoming": _next_windows(c, now)},
         "latest_decision": latest[0] if latest else None,
         "performance": paper_performance(c.sessions, c.settings.paper_starting_balance),
         "evidence": finish_line(c.sessions),
