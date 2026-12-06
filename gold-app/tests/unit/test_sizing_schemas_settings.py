@@ -18,12 +18,17 @@ I = load_instrument(ROOT / "config" / "instruments.yaml")  # noqa: E741
 
 def test_size_rounds_down_and_never_exceeds_risk() -> None:
     u = size_units(2000, 1985, 50, L, I, spread=0.35)
-    assert u == int(u) and u * (15 + 0.35) <= 50
+    assert u == round(u, 2) and u * (15 + 0.35) <= 50 and u == 3.25
 
 
-def test_size_rejects_too_wide_stop() -> None:
-    with pytest.raises(OrderRejectedError):
-        size_units(2000, 1900, 50, L, I)
+def test_wide_stop_gets_a_fractional_size_with_the_same_risk() -> None:
+    u = size_units(3783, 3783 - 235.5, 50, L, I, spread=0.35)      # December 2026: 2 ATR is about $235
+    assert u == 0.21 and u * (235.5 + 0.35) <= 50
+
+
+def test_size_rejects_a_stop_too_wide_even_for_the_smallest_size() -> None:
+    with pytest.raises(OrderRejectedError, match="stop too wide"):
+        size_units(4000, 0.5, 20, L, I)                              # 0.01 oz would still risk $40
 
 
 @pytest.mark.parametrize("entry,stop,risk", [(float("nan"), 1990, 50), (2000, 2000, 50), (2000, 1990, 0),

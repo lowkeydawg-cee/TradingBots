@@ -13,7 +13,7 @@ Every rule below has a test in `tests/safety/test_safety_rules.py`. If one fails
 | Daily loss, trades per day, open positions, spread, quote age, candle age | `risk_engine`, `config/risk.yaml` |
 | News blackout windows (NFP, rollover, weekly reopen, calendar events) | `risk/news_blackout.py` |
 | Every order has a stop on the correct side | `OrderRequest` schema and risk engine |
-| Size from fixed dollar risk, rounded down, capped | `risk/position_sizing.py` |
+| Size from fixed dollar risk ($50), rounded DOWN to 0.01 oz, capped; OANDA rounds down to whole ounces | `risk/position_sizing.py` |
 | Idempotent client order ids; duplicates refused and logged | `execution/idempotency.py`, `signal_worker.place` |
 | Reconciliation; a failed one blocks new orders | `execution/order_reconciliation.py` |
 | Emergency flatten closes demo positions only | `monitoring_worker.flatten_paper`, `POST /trades/flatten-paper?confirm=true` |

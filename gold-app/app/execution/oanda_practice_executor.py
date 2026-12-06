@@ -6,6 +6,7 @@ attached on fill, and our idempotent client order id as the broker's client id, 
 
 from __future__ import annotations
 
+import math
 from datetime import datetime
 
 import httpx
@@ -46,8 +47,12 @@ class OandaPracticeExecutor(Executor):
         require_demo(self.settings)
         require_enabled(self.settings)
         d = self.digits
+        whole = math.floor(order.units + 1e-9)     # OANDA gold trades whole ounces: round DOWN, never up (more risk)
+        if whole < 1:
+            return OrderResult(client_order_id=order.client_order_id, status=OrderStatus.REJECTED,
+                               reason=f"OANDA trades whole ounces; {order.units:g} oz is below 1"), None
         body = {"order": {
-            "type": "MARKET", "instrument": INSTRUMENT, "units": f"{order.side.sign * order.units:.0f}",
+            "type": "MARKET", "instrument": INSTRUMENT, "units": str(order.side.sign * whole),
             "timeInForce": "FOK", "positionFill": "OPEN_ONLY",
             "stopLossOnFill": {"price": f"{order.stop_loss:.{d}f}"},
             **({"takeProfitOnFill": {"price": f"{order.take_profit:.{d}f}"}} if order.take_profit else {}),

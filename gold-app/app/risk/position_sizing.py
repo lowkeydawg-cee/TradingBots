@@ -21,14 +21,14 @@ def size_units(entry: float, stop: float, risk_usd: float, limits: RiskLimits, i
     if per_unit_loss <= 0:
         raise OrderRejectedError(["stop distance is zero"])
     step = 10 ** -instrument.units_precision
-    units = math.floor(risk_usd / per_unit_loss / step) * step
+    units = math.floor(risk_usd / per_unit_loss / step + 1e-9) * step
     units = round(min(units, limits.max_units), instrument.units_precision)
     if units < max(limits.min_units, instrument.min_units):
         raise OrderRejectedError([f"stop too wide: even {max(limits.min_units, instrument.min_units):g} oz would risk "
                                   f"${per_unit_loss * max(limits.min_units, instrument.min_units):,.2f}, "
                                   f"more than ${risk_usd:,.2f}"])
     if units * entry > limits.max_notional_usd:
-        units = math.floor(limits.max_notional_usd / entry / step) * step
+        units = round(math.floor(limits.max_notional_usd / entry / step) * step, instrument.units_precision)
         if units < limits.min_units:
             raise OrderRejectedError(["position would exceed the notional limit"])
     return float(units)

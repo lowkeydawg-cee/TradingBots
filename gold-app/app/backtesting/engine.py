@@ -140,6 +140,7 @@ def run_backtest(df: pd.DataFrame, granularity: Granularity, limits: RiskLimits,
             if ok:
                 units = min(math.floor(limits.risk_per_trade_usd / (dist + half) / step) * step, limits.max_units)
                 units = min(units, math.floor(limits.max_notional_usd / entry / step) * step)
+                units = round(units, instrument.units_precision)
                 if units >= max(limits.min_units, instrument.min_units):
                     pos = {"sign": s, "i": i, "entry": entry, "stop": stop, "target": target, "units": units,
                            "risk": units * (dist + half), "signal_time": idx[i - 1]}
