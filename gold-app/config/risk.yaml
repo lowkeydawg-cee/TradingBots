@@ -11,7 +11,7 @@ max_candle_age_bars: 2          # refuse if the newest closed candle is older th
 min_reward_risk: 1.5            # target distance / stop distance
 min_stop_atr: 0.5               # stop must be at least this many ATRs away (no stop inside the noise)
 max_stop_atr: 5.0               # and at most this many (no meaningless stops)
-min_units: 1
+min_units: 0.01                 # ounces; fractional sizes keep the $50 risk when stops are wide (Saint, 2026-12-06)
 max_units: 100                  # ounces
 max_notional_usd: 60000         # units x price
 min_score: 0.30                 # agreement score from the agents, 0-1; below this the answer is NO_TRADE

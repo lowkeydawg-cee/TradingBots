@@ -262,3 +262,26 @@ def test_paper_build_with_oanda_executor_needs_credentials(make_settings) -> Non
     from app.domain.errors import ConfigurationError
     with pytest.raises(ConfigurationError):
         build(make_settings(TRADING_MODE="paper", DEMO_TRADING="true", EXECUTOR="oanda_practice"))
+
+
+def test_oanda_never_rounds_a_fractional_size_up(make_settings) -> None:  # type: ignore[no-untyped-def]
+    import httpx
+
+    from app.domain.enums import OrderStatus
+    from app.execution.oanda_practice_executor import OandaPracticeExecutor
+    sent: list[dict] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(req.content))
+        return httpx.Response(400, json={"errorMessage": "test"})
+    s = make_settings(TRADING_MODE="paper", DEMO_TRADING="true", TRADING_ENABLED=True, EXECUTOR="oanda_practice",
+                      OANDA_DEMO_TOKEN="t", OANDA_DEMO_ACCOUNT_ID="101-001-1-001")
+    ex = OandaPracticeExecutor(s, None, client=httpx.Client(base_url="https://api-fxpractice.oanda.com",  # type: ignore[arg-type]
+                                                             transport=httpx.MockTransport(handler)))
+    q = Quote(time=NOW, bid=1999.85, ask=2000.15)
+    small = OrderRequest(client_order_id="a" * 16, proposal_id="p", side=Side.BUY, units=0.6, expected_price=2000,
+                         stop_loss=1900, take_profit=2200)
+    res, _ = ex.submit(small, q)
+    assert res.status is OrderStatus.REJECTED and "whole ounces" in (res.reason or "") and sent == []
+    ex.submit(small.model_copy(update={"units": 2.75}), q)
+    assert sent[0]["order"]["units"] == "2"
