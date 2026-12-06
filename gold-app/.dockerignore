@@ -1,0 +1,8 @@
+.env
+.venv
+.git
+**/__pycache__
+.mypy_cache
+.ruff_cache
+data/raw/*
+*.db

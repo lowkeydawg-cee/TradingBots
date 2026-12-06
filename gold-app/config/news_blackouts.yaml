@@ -1,0 +1,31 @@
+# No new orders inside these windows. Open positions keep their stops.
+# Times are in the zone given. Add each FOMC / CPI date as a one-off event: dates change every year,
+# so they are not guessed here. scripts and the news worker also read data/raw/calendar.csv if present
+# (columns: time_utc,title,minutes_before,minutes_after).
+
+recurring:
+  - name: US jobs report (NFP)
+    rule: first_friday
+    time: "08:30"
+    tz: America/New_York
+    minutes_before: 30
+    minutes_after: 60
+  - name: Daily rollover (spreads widen)
+    rule: daily
+    time: "17:00"
+    tz: America/New_York
+    minutes_before: 10
+    minutes_after: 20
+  - name: Weekly reopen (gaps and wide spreads)
+    rule: weekly
+    weekday: sunday
+    time: "18:00"
+    tz: America/New_York
+    minutes_before: 0
+    minutes_after: 60
+
+events: []
+#  - title: FOMC decision
+#    time: "2027-01-27T19:00:00Z"
+#    minutes_before: 60
+#    minutes_after: 90

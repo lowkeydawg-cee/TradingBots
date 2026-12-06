@@ -1,0 +1,17 @@
+# Risk limits. Fixed before seeing results; the risk engine reads this file at startup.
+# Dollars are demo dollars. Gold: 1 unit = 1 troy ounce, so a $1 move is $1 per unit.
+
+risk_per_trade_usd: 50          # loss at the stop-loss, per trade (0.5% of a $10,000 demo account)
+max_daily_loss_usd: 200         # realized + open loss today (UTC); new orders stop for the rest of the day
+max_trades_per_day: 3           # filled orders per UTC day
+max_open_positions: 1           # gold only, so one position at a time by default
+max_spread_usd: 0.80            # refuse if bid/ask spread is wider than this, per ounce
+max_quote_age_seconds: 120      # refuse if the latest price is older than this
+max_candle_age_bars: 2          # refuse if the newest closed candle is older than this many bars
+min_reward_risk: 1.5            # target distance / stop distance
+min_stop_atr: 0.5               # stop must be at least this many ATRs away (no stop inside the noise)
+max_stop_atr: 5.0               # and at most this many (no meaningless stops)
+min_units: 1
+max_units: 100                  # ounces
+max_notional_usd: 60000         # units x price
+min_score: 0.30                 # agreement score from the agents, 0-1; below this the answer is NO_TRADE

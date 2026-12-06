@@ -1,0 +1,11 @@
+# The only instrument in Version 1.
+XAU_USD:
+  name: Gold vs US dollar
+  unit: troy ounce
+  usd_per_unit_per_dollar: 1.0   # profit = units x price change
+  price_precision: 2
+  units_precision: 0
+  min_units: 1
+  assumed_spread_usd: 0.35       # used when the price source has no bid/ask (Yahoo gold futures)
+  yahoo_symbol: GC=F             # free data; futures price, close to spot but not identical
+  oanda_symbol: XAU_USD

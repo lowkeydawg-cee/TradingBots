@@ -1,0 +1,102 @@
+"""Settings from the environment (and .env). Startup fails closed on anything unsafe.
+
+Rules enforced here (docs/safety.md has the full list):
+- the default mode is research: no order code can run;
+- TRADING_MODE=live is always refused ("Live trading is intentionally disabled in Version 1.");
+- TRADING_MODE=paper needs DEMO_TRADING to be exactly the text "true";
+- the OANDA executor only ever talks to OANDA's practice host;
+- TRADING_ENABLED is the kill switch; it defaults to false.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+from urllib.parse import urlparse
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.domain.enums import Granularity, TradingMode
+from app.domain.errors import ConfigurationError, LiveTradingDisabledError, SafetyError
+
+ROOT = Path(__file__).resolve().parents[1]
+OANDA_PRACTICE_HOST = "api-fxpractice.oanda.com"
+OANDA_PRACTICE_URL = f"https://{OANDA_PRACTICE_HOST}"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=ROOT / ".env", env_file_encoding="utf-8", extra="ignore",
+                                      case_sensitive=False)
+
+    trading_mode: str = Field(default="research", alias="TRADING_MODE")
+    demo_trading: str = Field(default="", alias="DEMO_TRADING")        # kept as text: only "true" counts
+    trading_enabled: bool = Field(default=False, alias="TRADING_ENABLED")
+
+    database_url: str = Field(default="postgresql+psycopg://gold:gold@localhost:5432/gold", alias="DATABASE_URL")
+    market_data_source: Literal["yahoo", "oanda", "csv"] = Field(default="yahoo", alias="MARKET_DATA_SOURCE")
+    market_data_csv: str = Field(default="", alias="MARKET_DATA_CSV")
+    executor: Literal["paper", "oanda_practice"] = Field(default="paper", alias="EXECUTOR")
+    granularity: Granularity = Field(default=Granularity.D, alias="GRANULARITY")
+
+    oanda_practice_api_url: str = Field(default=OANDA_PRACTICE_URL, alias="OANDA_PRACTICE_API_URL")
+    oanda_demo_token: SecretStr = Field(default=SecretStr(""), alias="OANDA_DEMO_TOKEN")
+    oanda_demo_account_id: str = Field(default="", alias="OANDA_DEMO_ACCOUNT_ID")
+
+    paper_starting_balance: float = Field(default=10_000.0, alias="PAPER_STARTING_BALANCE")
+    risk_config: Path = Field(default=ROOT / "config" / "risk.yaml", alias="RISK_CONFIG")
+    instruments_config: Path = Field(default=ROOT / "config" / "instruments.yaml", alias="INSTRUMENTS_CONFIG")
+    news_blackouts_config: Path = Field(default=ROOT / "config" / "news_blackouts.yaml", alias="NEWS_BLACKOUTS_CONFIG")
+    log_level: str = Field(default="INFO", alias="LOG_LEVEL")
+    log_json: bool = Field(default=True, alias="LOG_JSON")
+
+    # -- derived, after validation -----------------------------------------------------------------
+    @property
+    def mode(self) -> TradingMode:
+        try:
+            return TradingMode(self.trading_mode.strip().lower())
+        except ValueError as exc:
+            raise ConfigurationError(f"TRADING_MODE must be research or paper, not {self.trading_mode!r}") from exc
+
+    @property
+    def demo_confirmed(self) -> bool:
+        return self.demo_trading == "true"
+
+    @property
+    def orders_allowed(self) -> bool:
+        """True only in paper mode, with DEMO_TRADING=true and the kill switch off."""
+        return self.mode is TradingMode.PAPER and self.demo_confirmed and self.trading_enabled
+
+    def safe_summary(self) -> dict[str, object]:
+        """What the health check and logs may show. Never a token, password or full database URL."""
+        db = urlparse(self.database_url)
+        return {"mode": self.mode.value, "demo_trading": self.demo_confirmed, "trading_enabled": self.trading_enabled,
+                "orders_allowed": self.orders_allowed, "executor": self.executor,
+                "market_data_source": self.market_data_source, "granularity": self.granularity.value,
+                "database": f"{db.scheme}://{db.hostname or ''}{db.path}",
+                "oanda_token_set": bool(self.oanda_demo_token.get_secret_value())}
+
+
+def validate_startup(s: Settings) -> Settings:
+    """Raises if the configuration is unsafe. Every entry point calls this before doing anything else."""
+    mode = s.mode
+    if mode is TradingMode.LIVE:
+        raise LiveTradingDisabledError()
+    host = urlparse(s.oanda_practice_api_url).hostname
+    if host != OANDA_PRACTICE_HOST:
+        raise SafetyError(f"OANDA_PRACTICE_API_URL must point at {OANDA_PRACTICE_HOST} (the demo server), "
+                          f"not {host!r}. Version 1 never talks to a live server.")
+    if mode is TradingMode.PAPER:
+        if not s.demo_confirmed:
+            raise SafetyError('TRADING_MODE=paper needs DEMO_TRADING=true (exactly "true"). Refusing to start.')
+        if s.executor == "oanda_practice" and not (s.oanda_demo_token.get_secret_value() and s.oanda_demo_account_id):
+            raise ConfigurationError("EXECUTOR=oanda_practice needs OANDA_DEMO_TOKEN and OANDA_DEMO_ACCOUNT_ID")
+    if s.market_data_source == "csv" and not s.market_data_csv:
+        raise ConfigurationError("MARKET_DATA_SOURCE=csv needs MARKET_DATA_CSV")
+    return s
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return validate_startup(Settings())
