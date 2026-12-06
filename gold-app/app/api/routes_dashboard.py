@@ -12,6 +12,7 @@ import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.api.deps import container
+from app.backtesting import compare as comparison
 from app.backtesting import robustness
 from app.backtesting.engine import Costs, run_backtest
 from app.backtesting.metrics import as_jsonable, verdict
@@ -25,6 +26,7 @@ from app.risk.news_blackout import NewsBlackout
 from app.storage.database import session_scope
 from app.storage.repositories import BacktestRepository, Controls, PositionRepository, SafetyLog
 from app.strategy.gold_breakout import NAME, BreakoutParams
+from app.strategy.smc import strategy as smc_strategy
 from app.workers import alive, news_worker, signal_worker
 
 router = APIRouter(prefix="/api", tags=["dashboard"])
@@ -35,6 +37,8 @@ CACHE_SECONDS = 300
 
 def _candles(c: Container, g: Granularity, source: str = "auto", limit: int = 5000) -> pd.DataFrame:
     """Stored candles for the app's own timeframe; other timeframes and sources are downloaded (cached 5 min)."""
+    if source == "stored":                      # everything the worker has archived (grows past Yahoo's limits)
+        return c.candles.load(g, limit=limit)
     if source == "auto" and g is c.settings.granularity:
         df = c.candles.load(g, limit=limit)
         if len(df):
@@ -242,3 +246,58 @@ def control(action: str, c: Container = Depends(container)) -> dict[str, Any]:
                          "from the dashboard")
     c.notifier.send(f"Gold app: new orders {'paused' if action == 'pause' else 'resumed'}", "From the dashboard.")
     return {"paused": action == "pause"}
+
+
+@router.post("/smc")
+def smc_view(granularity: str = "H1", c: Container = Depends(container)) -> dict[str, Any]:
+    """The Smart Money Concepts reading of the newest closed candle: a full proposal or NO TRADE with the reason
+    codes. Advice only: it is never journaled and never reaches an order (only the live strategy does, and only
+    through the risk engine)."""
+    g = _gran(granularity, c)
+    if g not in comparison.HTF or g is Granularity.D:
+        raise HTTPException(400, "SMC needs an intraday timeframe: M15, H1 or H4")
+    df = _candles(c, g, "auto", 5000)
+    htf, hg = comparison.htf_for(df, g)
+    prop = smc_strategy.latest(df, htf, g, hg, smc_strategy.SMCParams(), c.blackout)
+    return as_jsonable({"proposal": prop.as_dict(), "candles": len(df),
+                        "note": "Advice only. The deterministic risk engine makes every trading decision; "
+                                "this view never places an order."})
+
+
+@router.post("/compare")
+def compare_strategies(granularity: str = "H1", source: str = Query("long", pattern="^(auto|long|stored)$"),
+                       c: Container = Depends(container)) -> dict[str, Any]:
+    """Every strategy on the same candles, costs, risk limits and news rules: training, validation and
+    out-of-sample periods, walk-forward, acceptance rules and a buy-and-hold benchmark."""
+    g = _gran(granularity, c)
+    if not _heavy.acquire(blocking=False):
+        raise HTTPException(409, "a test is already running")
+    try:
+        df = _candles(c, g, source, 100_000)
+        if len(df) < 1200:
+            raise HTTPException(400, f"only {len(df)} {g.value} candles: a fair comparison needs at least 1,200")
+        rep = comparison.compare(df, g, c.limits, c.instrument, blackout=c.blackout, source=source)
+        comparison.save_versions(rep, paper=_paper_summary(c))
+        ok = [s["id"] for s in rep["strategies"] if s["acceptance"]["accepted"]]
+        summary = {"verdict": "ACCEPTED: " + ", ".join(ok) if ok else "NONE ACCEPTED", "source": source}
+        with session_scope(c.sessions) as s:
+            rep["id"] = BacktestRepository(s).save(g, "compare", {}, as_jsonable(rep | summary),
+                                                   df.index[0].to_pydatetime(), df.index[-1].to_pydatetime())
+        return as_jsonable(rep | summary)
+    finally:
+        _heavy.release()
+
+
+@router.get("/compare/latest")
+def compare_latest(c: Container = Depends(container)) -> dict[str, Any]:
+    with session_scope(c.sessions) as s:
+        run = next((r for r in BacktestRepository(s).latest(50) if r.strategy == "compare"), None)
+        return as_jsonable(dict(run.metrics) | {"id": run.id}) if run else {}
+
+
+def _paper_summary(c: Container) -> dict[str, Any]:
+    try:
+        return {k: v for k, v in paper_performance(c.sessions, c.settings.paper_starting_balance).items()
+                if k in ("closed_trades", "win_rate", "realized_pnl", "max_drawdown_usd")}
+    except Exception:  # the comparison must not fail because the paper summary did
+        return {}

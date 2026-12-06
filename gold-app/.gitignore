@@ -10,3 +10,6 @@ data/processed/*
 .venv/
 build/
 *.egg-info/
+data/worker_heartbeat.txt
+data/intraday_archive.stamp
+data/strategy_versions/

@@ -104,3 +104,23 @@ def test_news_shows_calendar_events_and_each_recurring_window_once(local: TestCl
     monkeypatch.setattr(news_worker, "CALENDAR", cal)
     names = [w["name"] for w in local.get("/api/overview").json()["news"]["upcoming"]]
     assert "CPI m/m" in names and len(names) == len(set(names))
+
+
+def test_smc_view_and_strategy_comparison(local: TestClient, monkeypatch, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from app.api import routes_dashboard
+    from app.backtesting import compare as comparison
+    from app.domain.enums import Granularity
+    from app.market_data.synthetic import synthetic_candles
+
+    h1 = synthetic_candles(1600, Granularity.H1, seed=5)
+    monkeypatch.setattr(routes_dashboard, "_candles", lambda c, g, source="auto", limit=5000: h1.tail(limit))
+    monkeypatch.setattr(comparison, "VERSIONS_DIR", tmp_path)
+    p = local.post("/api/smc?granularity=H1").json()["proposal"]
+    assert p["decision"] in ("BUY", "SELL", "NO_TRADE") and p["advice_only"] and p["reason_codes"]
+    assert p["strategy"] == "smc_liquidity" and p["timeframe"] == "H1" and p["htf_timeframe"] == "H4"
+    assert local.post("/api/smc?granularity=D").status_code == 400
+    rep = local.post("/api/compare?granularity=H1&source=auto").json()
+    assert [s["id"] for s in rep["strategies"]] == ["smc_liquidity", "ema_trend", "vol_breakout", "mean_reversion"]
+    assert rep["verdict"] and rep["benchmark_buy_and_hold"]
+    assert local.get("/api/compare/latest").json()["id"] == rep["id"]
+    assert len(list(tmp_path.glob("*.json"))) == 4

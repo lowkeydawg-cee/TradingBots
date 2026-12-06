@@ -27,6 +27,7 @@ class Decision(StrEnum):
 
 
 class Granularity(StrEnum):
+    M5 = "M5"
     M15 = "M15"
     H1 = "H1"
     H4 = "H4"
@@ -34,7 +35,7 @@ class Granularity(StrEnum):
 
     @property
     def seconds(self) -> int:
-        return {"M15": 900, "H1": 3600, "H4": 14400, "D": 86400}[self.value]
+        return {"M5": 300, "M15": 900, "H1": 3600, "H4": 14400, "D": 86400}[self.value]
 
 
 class OrderStatus(StrEnum):

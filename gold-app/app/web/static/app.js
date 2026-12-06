@@ -14,7 +14,7 @@ const when = (iso) => {
   return d.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 };
 const day = (t) => new Date(t * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "2-digit" });
-const TF_NAMES = { M15: "15 min", H1: "1 hour", H4: "4 hours", D: "1 day" };
+const TF_NAMES = { M5: "5 min", M15: "15 min", H1: "1 hour", H4: "4 hours", D: "1 day" };
 
 const state = { overview: null, tf: null, chart: null, mode: "candles", journal: [], busy: false };
 
@@ -472,10 +472,66 @@ function renderRobust(r) {
 async function loadTestHistory() {
   const runs = await api("/reports/backtests");
   $("#btHistory").innerHTML = runs.length ? `<div class="tscroll"><table class="stack"><thead><tr><th>When</th><th>What</th><th>Verdict</th><th>Trades</th><th>Result</th></tr></thead><tbody>
-    ${runs.map((r) => `<tr><td data-k="When">${when(r.created_at)}</td><td data-k="What">${esc([r.strategy === "robustness" ? "Robustness" : "Test", TF_NAMES[r.granularity] || r.granularity, SRC[r.metrics.source] || r.metrics.source].filter(Boolean).join(" · "))}</td>
+    ${runs.map((r) => `<tr><td data-k="When">${when(r.created_at)}</td><td data-k="What">${esc([r.strategy === "robustness" ? "Robustness" : r.strategy === "compare" ? "Comparison" : "Test", TF_NAMES[r.granularity] || r.granularity, SRC[r.metrics.source] || r.metrics.source].filter(Boolean).join(" · "))}</td>
       <td data-k="Verdict"><span class="badge ${esc(String(r.metrics.verdict || "").split(" ")[0])}">${esc(r.metrics.verdict || "—")}</span></td><td data-k="Trades">${r.metrics.trades ?? "—"}</td>
       <td data-k="Result" class="${cls(r.metrics.total_pnl)}">${money(r.metrics.total_pnl, true)}</td></tr>`).join("")}</tbody></table></div>` : `<p class="empty">No tests yet. Run one above.</p>`;
 }
+
+/* ---------- Smart Money view and strategy comparison ---------- */
+const CODES = {
+  WARMUP: "Not enough candles yet", DATA_GAP: "Missing candles recently", BIAS_UNCERTAIN: "Higher-timeframe trend unclear",
+  BIAS_RANGING: "Higher timeframe is ranging", ABNORMAL_VOLATILITY: "Volatility unusually high", OUTSIDE_SESSION: "Outside London / New York hours",
+  NEWS_BLACKOUT: "News window", NO_LIQUIDITY_SWEEP: "No liquidity sweep yet", NO_STRUCTURE_BREAK: "No structure break after the sweep",
+  CHOCH_INVALIDATED: "The change of character failed", NO_ZONE_RETEST: "Price is not retesting an order block or gap",
+  NO_CONFIRMATION_CANDLE: "No confirming candle", ENTRY_OUTSIDE_ZONE: "Price ran too far from the zone", NOT_IN_DISCOUNT: "Not in the discount half",
+  NOT_IN_PREMIUM: "Not in the premium half", STOP_ON_WRONG_SIDE: "Stop would be on the wrong side", NO_LIQUIDITY_TARGET: "No liquidity target",
+  REWARD_RISK_TOO_LOW: "Reward too small for the risk", SETUP_COMPLETE: "All conditions met",
+};
+const code = (c) => CODES[c] || c.replace(/_/g, " ").toLowerCase();
+$("#btnSmc").onclick = (e) => withBusy(e.currentTarget, "Reading", async () => {
+  const r = await api(`/api/smc?granularity=${$("#smcTf").value}`, { method: "POST" }); renderSmc(r);
+});
+function renderSmc(r) {
+  const p = r.proposal, trade = p.decision !== "NO_TRADE", s = p.structure_state || {};
+  const zone = p.order_block || p.fair_value_gap;
+  $("#smcOut").innerHTML = `<div class="item" style="margin-top:10px">
+    <div class="row wrap"><span class="badge ${esc(p.decision)}">${esc(p.decision)}</span>
+      ${trade ? `<b>${esc(p.setup_type)}</b><span class="badge">${esc(p.confidence)} confluence</span>` : `<span>${esc(code(p.reason_codes[p.reason_codes.length - 1] || ""))}</span>`}
+      <span class="when">candle closed ${when(p.data_time)}</span></div>
+    <p class="muted">Higher-timeframe trend: <b>${esc(s.htf_bias || "—")}</b>${s.price_zone ? ` · price in the <b>${esc(s.price_zone)}</b> half of the range` : ""}</p>
+    ${trade ? `<div class="levels"><div><span>Entry</span><b>${price(p.entry)}</b></div><div><span>Stop</span><b>${price(p.stop_loss)}</b></div><div><span>Target</span><b>${price(p.take_profit)}</b></div><div><span>Reward / risk</span><b>${p.planned_rr}</b></div></div>
+      <ul>${p.liquidity_event ? `<li>${esc(p.liquidity_event.type)} at ${price(p.liquidity_event.level)} (${when(p.liquidity_event.bar_time)})</li>` : ""}
+        ${zone ? `<li>${p.order_block ? "Order block" : "Fair value gap"} ${price(zone.bottom)} to ${price(zone.top)}</li>` : ""}
+        ${p.invalidation.map((x) => `<li>Invalid if ${esc(x)}</li>`).join("")}</ul>` : ""}
+    <p class="hint">${esc(r.note)} Confidence counts optional confluences; it is not a chance of profit.</p></div>`;
+}
+$("#btnCompare").onclick = (e) => withBusy(e.currentTarget, "Comparing (about a minute)", async () => {
+  const r = await api(`/api/compare?granularity=${$("#cmpTf").value}&source=${$("#cmpSrc").value}`, { method: "POST" });
+  renderCompare(r); loadTestHistory();
+});
+const NAMES = { smc_liquidity: "Smart Money", ema_trend: "EMA trend", vol_breakout: "Breakout (live)", mean_reversion: "Mean reversion" };
+function renderCompare(r) {
+  if (!r || !r.strategies) return;
+  const f2 = (x) => x == null ? "—" : Number(x).toFixed(2);
+  const bh = r.benchmark_buy_and_hold.out_of_sample || {};
+  const rows = r.strategies.map((s) => { const o = s.out_of_sample, w = s.walk_forward, a = s.acceptance;
+    const failed = a.checks.filter((c) => !c.ok).map((c) => c.rule);
+    return `<tr><td data-k="Strategy"><b>${esc(NAMES[s.id] || s.id)}</b> <span class="muted">v${esc(s.version)}</span></td>
+      <td data-k="Trades">${o.trades ?? 0}</td><td data-k="Per trade">${f2(o.expectancy_r)}R</td><td data-k="Profit factor">${f2(o.profit_factor)}</td>
+      <td data-k="Win rate">${pct(o.win_rate)}</td><td data-k="Result" class="${cls(o.total_pnl)}">${money(o.total_pnl ?? 0, true)}</td>
+      <td data-k="Worst drop">${pct(o.max_drawdown_pct)}</td><td data-k="Walk-forward" class="${cls(w.pnl)}">${money(w.pnl, true)} <span class="muted">(${w.trades})</span></td>
+      <td data-k="Verdict"><span class="badge ${a.accepted ? "ok" : "no"}">${a.accepted ? "ACCEPTED" : "NOT ACCEPTED"}</span>
+        ${failed.length ? `<div class="muted">${failed.map(esc).join("; ")}</div>` : ""}</td></tr>`; }).join("");
+  $("#cmpOut").innerHTML = `<div class="item" style="margin-top:12px">
+    <p class="muted">${esc(TF_NAMES[r.granularity] || r.granularity)} candles (${r.candles.toLocaleString()}), trend from ${esc(TF_NAMES[r.htf] || r.htf)}.
+      Unseen period ${esc(r.periods.out_of_sample[0].slice(0, 10))} to ${esc(r.periods.out_of_sample[1].slice(0, 10))}.
+      Same for all: $${r.same_for_all.spread_usd} spread, $${r.same_for_all.slippage_usd} slippage, $${r.same_for_all.risk_per_trade_usd} risk per trade.</p>
+    <div class="tscroll"><table class="stack"><thead><tr><th>Strategy</th><th>Trades</th><th>Per trade</th><th>Profit factor</th><th>Win rate</th><th>Result</th><th>Worst drop</th><th>Walk-forward</th><th>Verdict</th></tr></thead><tbody>
+      ${rows}<tr><td data-k="Strategy"><b>Buy and hold 1 oz</b></td><td data-k="Trades">1</td><td>—</td><td>—</td><td>—</td><td data-k="Result" class="${cls(bh.one_ounce_pnl)}">${money(bh.one_ounce_pnl, true)}</td><td>—</td><td>—</td><td>benchmark</td></tr>
+    </tbody></table></div>
+    <p class="hint">Numbers are for the unseen period only. ${esc(r.note)}</p></div>`;
+}
+api("/api/compare/latest").then(renderCompare).catch(() => {});
 
 /* ---------- Evidence, safety ---------- */
 function renderEvidence(o) {

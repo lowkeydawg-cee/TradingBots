@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -74,5 +75,17 @@ def verdict(m: dict[str, float | int | str | None], min_trades: int = 30) -> tup
     return "PASSES", f"+${pnl:,.0f} after costs over {n} trades, profitable in both halves"
 
 
-def as_jsonable(m: dict[str, float | int | str | None]) -> dict[str, float | int | str | None]:
-    return {k: (None if isinstance(v, float) and (np.isinf(v) or np.isnan(v)) else v) for k, v in m.items()}
+def as_jsonable(m: dict[str, Any]) -> dict[str, Any]:
+    """JSON-safe copy: NaN and infinity become None, numpy numbers become Python numbers, nested dicts and lists
+    are cleaned too."""
+    def clean(v: Any) -> Any:
+        if isinstance(v, dict):
+            return {str(k): clean(x) for k, x in v.items()}
+        if isinstance(v, (list, tuple)):
+            return [clean(x) for x in v]
+        if isinstance(v, np.generic):
+            v = v.item()
+        if isinstance(v, float) and (np.isinf(v) or np.isnan(v)):
+            return None
+        return v
+    return {k: clean(v) for k, v in m.items()}
