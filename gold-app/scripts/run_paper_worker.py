@@ -20,17 +20,19 @@ import time
 import _bootstrap  # noqa: F401
 
 from app.container import build
+from app.context import verification
 from app.logging_config import configure_logging, get_logger
 from app.settings import Settings
 from app.strategy import league
-from app.workers import market_worker, monitoring_worker, news_worker, signal_worker
+from app.workers import context_worker, market_worker, monitoring_worker, news_worker, signal_worker
 from app.workers.supervisor import Supervisor
 
 log = get_logger("paper_worker")
 _stop = False
 
 STEPS = [("market", market_worker.run_once), ("archive", market_worker.archive), ("news", news_worker.run_once),
-         ("league", league.run_once), ("signal", signal_worker.run_once), ("monitoring", monitoring_worker.run_once)]
+         ("league", league.run_once), ("verify", verification.run_once), ("signal", signal_worker.run_once),
+         ("context", context_worker.run_once), ("monitoring", monitoring_worker.run_once)]
 
 
 def main() -> None:

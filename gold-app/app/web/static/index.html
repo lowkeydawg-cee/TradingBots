@@ -26,6 +26,7 @@
   <button class="tab" data-tab="journal" role="tab">Journal</button>
   <button class="tab" data-tab="tests" role="tab">Tests</button>
   <button class="tab" data-tab="signals" role="tab">Signals</button>
+  <button class="tab" data-tab="context" role="tab">Context</button>
   <button class="tab" data-tab="evidence" role="tab">Evidence</button>
   <button class="tab" data-tab="safety" role="tab">Safety</button>
 </nav>
@@ -210,6 +211,49 @@
   </section>
 
   <!-- SAFETY -->
+  <!-- CONTEXT -->
+  <section class="pane" id="pane-context">
+    <div class="panel">
+      <div class="panel-head"><h2>Price sources</h2><button class="btn" id="btnSrc">Check now</button></div>
+      <p class="muted">The execution source is the only price used for decisions and simulated fills. Independent
+        references only check it. Prices are compared, never averaged. GREEN: fresh and agreeing. YELLOW: monitoring only,
+        no new paper entries. RED: entries paused, incident logged.</p>
+      <div id="src"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>Economic events</h2><button class="btn" id="btnNews">Refresh news</button></div>
+      <div id="events"></div>
+    </div>
+    <div class="panel">
+      <h2>News</h2>
+      <div id="news"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2>Public sentiment</h2><button class="btn" id="btnSent">Refresh</button></div>
+      <p class="muted">Observational context only: unverified opinions from a small, self-selected group. Never used to
+        place or approve a trade.</p>
+      <div id="sent"></div>
+    </div>
+    <div class="panel">
+      <h2>Trade ideas</h2>
+      <p class="muted">Structured opinions from you or an agent, scored against later prices. An idea never places a
+        trade.</p>
+      <form id="ideaForm" class="form-grid">
+        <label>Direction <select name="direction"><option>BUY</option><option>SELL</option></select></label>
+        <label>Timeframe <select name="timeframe"><option>H1</option><option>M15</option><option>M30</option><option>H4</option><option>D</option><option>M5</option></select></label>
+        <label>Entry from <input name="entry_low" type="number" step="0.01" required></label>
+        <label>Entry to <input name="entry_high" type="number" step="0.01" required></label>
+        <label>Stop <input name="stop" type="number" step="0.01" required></label>
+        <label>Target <input name="target" type="number" step="0.01" required></label>
+        <label>Expires <input name="expires_at" type="datetime-local" required></label>
+        <label>Author <input name="author" maxlength="48" required></label>
+        <label class="wide">Thesis <textarea name="thesis" minlength="10" maxlength="2000" required></textarea></label>
+        <button class="btn" type="submit">Record idea</button>
+      </form>
+      <div id="ideas"></div>
+    </div>
+  </section>
+
   <section class="pane" id="pane-safety">
     <div class="panel">
       <h2>Safety log</h2>

@@ -22,7 +22,9 @@ from app.storage.database import _engines
 ENV_KEYS = ["TRADING_MODE", "DEMO_TRADING", "TRADING_ENABLED", "DATABASE_URL", "MARKET_DATA_SOURCE", "MARKET_DATA_CSV",
             "EXECUTOR", "GRANULARITY", "OANDA_PRACTICE_API_URL", "OANDA_DEMO_TOKEN", "OANDA_DEMO_ACCOUNT_ID",
             "GOLD_APP_PASSWORD", "NTFY_TOPIC", "NTFY_SERVER", "SIBLING_ENV", "WATCH_ONLY", "ANTHROPIC_API_KEY",
-            "SECONDARY_MARKET_DATA_SOURCE", "SECONDARY_MARKET_DATA_CSV", "TWELVEDATA_API_KEY"]
+            "SECONDARY_MARKET_DATA_SOURCE", "SECONDARY_MARKET_DATA_CSV", "TWELVEDATA_API_KEY",
+            "REFERENCE_SOURCES", "ALPHAVANTAGE_API_KEY", "SENTIMENT_SOURCES", "REDDIT_CLIENT_ID",
+            "REDDIT_CLIENT_SECRET"]
 
 
 @pytest.fixture(autouse=True)
@@ -37,6 +39,8 @@ def _no_paper_hold(monkeypatch: pytest.MonkeyPatch) -> None:
     switch the hold off; test_timeframe_experiment.py proves the hold itself."""
     from app.market_data import quality_service
     monkeypatch.setattr(quality_service, "HOLD_ENABLED", False)
+    from app.workers import signal_worker
+    monkeypatch.setattr(signal_worker, "AGREEMENT_GATE", False)
 
 
 @pytest.fixture

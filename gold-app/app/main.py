@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api import (
+    routes_context,
     routes_dashboard,
     routes_health,
     routes_market,
@@ -54,7 +55,7 @@ def create_app(c: Container | None = None, settings: Settings | None = None) -> 
 
     app.add_middleware(AuthMiddleware, password=password)
     for r in (routes_health, routes_market, routes_signals, routes_trades, routes_reports, routes_dashboard,
-              routes_measure):
+              routes_measure, routes_context):
         app.include_router(r.router)
     app.mount("/static", StaticFiles(directory=str(WEB / "static")), name="static")
 

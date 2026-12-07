@@ -22,10 +22,12 @@ const state = { overview: null, tf: null, chart: null, mode: "candles", journal:
 async function api(path, opts = {}) {
   const init = { method: opts.method || "GET", headers: {} };
   if (init.method !== "GET") init.headers["X-Requested-With"] = "gold-app";
+  if (opts.body !== undefined) { init.body = opts.body; init.headers["Content-Type"] = "application/json"; }
   const r = await fetch(path, init);
   let body = null;
   try { body = await r.json(); } catch { body = null; }
-  if (!r.ok) throw new Error((body && body.detail) || `${r.status} ${r.statusText}`);
+  const detail = body && body.detail;
+  if (!r.ok) throw new Error(Array.isArray(detail) ? detail.map((d) => d.msg || String(d)).join("; ") : (detail || `${r.status} ${r.statusText}`));
   return body;
 }
 function toast(msg, ms = 3500) {
@@ -54,6 +56,7 @@ $$(".tab").forEach((b) => b.addEventListener("click", () => {
   if (b.dataset.tab === "tests") loadTestHistory();
   if (b.dataset.tab === "market") drawChart();
   if (b.dataset.tab === "signals") loadSignals();
+  if (b.dataset.tab === "context") loadContext();
 }));
 
 /* ---------- Overview ---------- */
@@ -655,6 +658,73 @@ $("#btnMeasure").addEventListener("click", (e) => withBusy(e.currentTarget, "Mea
   state.ref = Object.assign({}, keep(state.ref), { [r.referee.granularity]: r.referee });
   renderAttr(); renderRef(); toast("Measurement done: " + r.referee.outcome);
 }));
+
+/* ---------- Context: price sources, news and events, public sentiment, trade ideas ---------- */
+const AG_TONE = { GREEN: "ok", YELLOW: "MIXED", RED: "no" };
+async function loadContext() {
+  const [src, ev, nw, se, idl] = await Promise.all([api("/api/sources?n=20"), api("/api/news?kind=event&n=30"), api("/api/news?kind=news&n=30"),
+    api("/api/sentiment"), api("/api/ideas")].map((p) => p.catch((e) => ({ error: e.message }))));
+  renderSrc(src); renderEvents(ev); renderNews(nw); renderSent(se); renderIdeas(idl);
+}
+function renderSrc(x) {
+  if (x.error) { $("#src").innerHTML = `<p class="empty">${esc(x.error)}</p>`; return; }
+  const rows = Object.entries(x.sources || {});
+  $("#src").innerHTML = `<div class="row"><span class="badge ${AG_TONE[x.level] ?? ""}">${esc(x.level || "NOT CHECKED")}</span>
+      <b>${esc(x.new_paper_entries_allowed_by_agreement ? "New paper entries allowed by the price check" : "No new paper entries from the price check")}</b>
+      <span class="muted">${x.checked_at ? when(x.checked_at) : ""}</span></div>
+    ${(x.reasons || []).length ? `<ul>${x.reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}
+    <div class="tscroll"><table class="stack"><thead><tr><th>Source</th><th>Role</th><th>Status</th><th>Mid</th><th>Age</th><th>Difference</th></tr></thead><tbody>
+    ${rows.map(([k, v]) => `<tr><td data-k="Source"><b>${esc(k)}</b></td><td data-k="Role">${esc(v.role)}</td><td data-k="Status">${esc(v.status)}</td>
+      <td data-k="Mid">${v.mid != null ? money(v.mid) : "—"}</td><td data-k="Age">${v.age_seconds != null ? esc(Math.round(v.age_seconds)) + " s" : "—"}</td>
+      <td data-k="Difference">${v.divergence_bp != null ? esc(v.divergence_bp) + " bp" : "—"}${v.basis_bp != null ? `<div class="muted">basis ${esc(v.basis_bp)} bp removed</div>` : ""}</td></tr>`).join("")}
+    </tbody></table></div>
+    <p class="hint">Execution source: ${esc(x.execution_source)} · references: ${esc((x.references_configured || []).join(", ") || "none configured")} ·
+      green up to ${esc(x.thresholds.green_bp)} bp, red above ${esc(x.thresholds.red_bp)} bp. ${esc(x.rule)}</p>`;
+}
+function renderEvents(x) {
+  const items = (x && x.items) || [];
+  $("#events").innerHTML = items.length ? `<div class="tscroll"><table class="stack"><thead><tr><th>When</th><th>Event</th><th>Impact</th><th>Status</th><th>Actual</th><th>Forecast</th><th>Previous</th></tr></thead><tbody>
+    ${items.map((e) => `<tr><td data-k="When">${e.published_at ? when(e.published_at) : "—"}</td><td data-k="Event"><b>${esc(e.title)}</b><div class="muted">${esc(e.publisher)} · ${esc(e.reliability)} · ${esc(e.classification)}</div>
+      ${e.ai_summary ? `<div class="hint">AI summary: ${esc(e.ai_summary)}</div>` : ""}</td><td data-k="Impact">${esc(e.impact)}</td><td data-k="Status">${esc(e.event_status)}${(e.revisions || []).length ? ` (${e.revisions.length} change${e.revisions.length > 1 ? "s" : ""})` : ""}</td>
+      <td data-k="Actual">${esc(e.actual || "—")}</td><td data-k="Forecast">${esc(e.forecast || "—")}</td><td data-k="Previous">${esc(e.previous || "—")}</td></tr>`).join("")}</tbody></table></div>`
+    : `<p class="empty">${esc((x && x.error) || "No events stored yet: press Refresh news.")}</p>`;
+}
+function renderNews(x) {
+  const items = (x && x.items) || [];
+  $("#news").innerHTML = items.length ? items.map((n) => `<div class="item"><div class="row"><span class="badge ${n.verified ? "ok" : "MIXED"}">${esc(n.classification)}</span>
+      <a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}</a></div>
+      <div class="muted">${esc(n.publisher)} (${esc(n.reliability)}) · ${esc(n.topic)} · impact ${esc(n.impact)} · published ${n.published_at ? when(n.published_at) : "—"} · received ${when(n.received_at)}${n.duplicates ? ` · seen ${n.duplicates + 1}×` : ""}</div>
+      ${n.ai_summary ? `<div class="hint">AI summary: ${esc(n.ai_summary)}</div>` : ""}</div>`).join("") + `<p class="hint">${esc(x.note)}</p>`
+    : `<p class="empty">${esc((x && x.error) || "No news stored yet: press Refresh news.")}</p>`;
+}
+function renderSent(x) {
+  if (x.error) { $("#sent").innerHTML = `<p class="empty">${esc(x.error)}</p>`; return; }
+  const src = Object.entries(x.sources || {});
+  $("#sent").innerHTML = `<div class="row"><span class="badge ${x.small_sample ? "MIXED" : ""}">${esc(x.label)}</span>
+      <span>score ${x.score ?? "—"} · sample ${esc(x.sample_size)} posts in ${esc(x.window_hours)} h${x.small_sample ? " (small sample)" : ""}</span><span class="muted">as of ${when(x.as_of)}</span></div>
+    <p class="hint">Bullish ${esc(x.by_label.bullish)} · bearish ${esc(x.by_label.bearish)} · neutral ${esc(x.by_label.neutral)} · excluded: ${esc(x.excluded.duplicate)} duplicate, ${esc(x.excluded.spam)} spam ·
+      sources: ${src.length ? src.map(([k, v]) => `${esc(k)} ${esc(v.status)}`).join(", ") : esc((x.configured || []).join(", ") || "none configured (SENTIMENT_SOURCES)")}</p>
+    ${(x.recent || []).slice(0, 8).map((p) => `<div class="item"><span class="badge">${esc(p.label)}</span> <span class="muted">${esc(p.source)} · ${esc(p.author)} · ${p.created_at ? when(p.created_at) : ""} · ${esc(p.engagement)} engagement${p.status !== "ok" ? " · " + esc(p.status) : ""}</span><div>${esc(p.excerpt)}</div></div>`).join("")}
+    <p class="hint">${esc(x.note)}</p>`;
+}
+function renderIdeas(x) {
+  if (x.error) { $("#ideas").innerHTML = `<p class="empty">${esc(x.error)}</p>`; return; }
+  const perf = x.performance || {}, rows = x.ideas || [];
+  const tbl = (list, title) => list && list.length ? `<h3>${esc(title)}</h3><div class="tscroll"><table class="stack"><thead><tr><th>Name</th><th>Ideas</th><th>Scored</th><th>Win rate</th><th>Average R</th><th>Total R</th></tr></thead><tbody>
+    ${list.map((a) => `<tr><td data-k="Name">${esc(a.name)}</td><td data-k="Ideas">${a.ideas}</td><td data-k="Scored">${a.scored}</td><td data-k="Win rate">${pct(a.win_rate)}</td><td data-k="Average R">${a.avg_r ?? "—"}</td><td data-k="Total R">${a.total_r}</td></tr>`).join("")}</tbody></table></div>` : "";
+  $("#ideas").innerHTML = (rows.length ? `<div class="tscroll"><table class="stack"><thead><tr><th>When</th><th>Author</th><th>Idea</th><th>Thesis</th><th>Outcome</th></tr></thead><tbody>
+    ${rows.map((i) => `<tr><td data-k="When">${when(i.created_at)}</td><td data-k="Author">${esc(i.author)} <span class="muted">${esc(i.author_kind)}</span></td>
+      <td data-k="Idea"><b>${esc(i.direction)}</b> ${esc(i.timeframe)} · entry ${esc(i.entry_low)}–${esc(i.entry_high)} · stop ${esc(i.stop)} · target ${esc(i.target)} · expires ${when(i.expires_at)}</td>
+      <td data-k="Thesis">${esc(i.thesis)}</td><td data-k="Outcome">${esc(i.outcome)}${i.outcome_r != null ? ` (${esc(i.outcome_r)}R)` : ""}</td></tr>`).join("")}</tbody></table></div>`
+    : `<p class="empty">No ideas yet.</p>`) + tbl(perf.by_author, "By author") + tbl(perf.by_strategy, "By strategy") + `<p class="hint">${esc(perf.note || "")}</p>`;
+}
+$("#btnSrc").addEventListener("click", (e) => withBusy(e.currentTarget, "Checking…", async () => { await api("/api/sources/check", { method: "POST" }); loadContext(); }));
+$("#btnNews").addEventListener("click", (e) => withBusy(e.currentTarget, "Refreshing…", async () => { const r = await api("/api/news/refresh", { method: "POST" }); toast(`News: ${r.added} new, ${r.duplicates} repeats, ${r.revised} revised`); loadContext(); }));
+$("#btnSent").addEventListener("click", (e) => withBusy(e.currentTarget, "Refreshing…", async () => { await api("/api/sentiment/refresh", { method: "POST" }); loadContext(); }));
+$("#ideaForm").addEventListener("submit", (e) => { e.preventDefault(); const f = new FormData(e.currentTarget), body = Object.fromEntries(f.entries());
+  ["entry_low", "entry_high", "stop", "target"].forEach((k) => body[k] = Number(body[k])); body.expires_at = new Date(body.expires_at).toISOString(); body.author_kind = "user";
+  api("/api/ideas", { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } })
+    .then(() => { toast("Idea recorded"); e.target.reset(); loadContext(); }).catch((err) => toast(err.message)); });
 
 /* ---------- Evidence, safety ---------- */
 function renderEvidence(o) {

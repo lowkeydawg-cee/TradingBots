@@ -314,9 +314,12 @@ def rank_key(r: dict[str, Any], dq: dict[str, Any], cfg: dict[str, Any]) -> tupl
     e = o.get("expectancy_r")
     dd = o.get("max_drawdown_pct")
     miss = dq.get("missing_share")
+    pf = o.get("profit_factor")
+    if pf is None and e is not None and e > 0:     # no losing trade at all: profit factor is unbounded
+        pf = float("inf")
     return (bool(e is not None and e > 0),
             bool(dd is not None and dd <= rk["max_drawdown_pct"]),
-            _tier(o.get("profit_factor"), rk["profit_factor_tiers"]),
+            _tier(pf, rk["profit_factor_tiers"]),
             _tier(o.get("profitable_months_pct"), rk["profitable_months_tiers"]),
             _tier(o.get("volatility_regimes_profitable"), [1.0, 2 / 3, 0.5]),
             SAMPLE_RANK.get(str(r.get("sample_size")), 0),

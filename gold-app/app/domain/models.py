@@ -214,3 +214,105 @@ class LLMCallRow(Base):
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     error: Mapped[str] = mapped_column(Text, default="")
     response: Mapped[str] = mapped_column(Text, default="")
+
+
+# --- multi-source verification, news, public sentiment, trade ideas (2026-12-07). New tables only. ----------------
+class SourceSnapshotRow(Base):
+    """One price reading from one source. Prices are never averaged across sources."""
+
+    __tablename__ = "source_snapshots"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    provider: Mapped[str] = mapped_column(String(24))
+    role: Mapped[str] = mapped_column(String(12))                     # execution | reference
+    instrument: Mapped[str] = mapped_column(String(16))
+    bid: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ask: Mapped[float | None] = mapped_column(Float, nullable=True)
+    mid: Mapped[float | None] = mapped_column(Float, nullable=True)
+    price_time: Mapped[datetime | None] = mapped_column(nullable=True)   # the source's own timestamp
+    received_at: Mapped[datetime] = mapped_column(default=_now)
+    latency_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    age_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+    granularity: Mapped[str] = mapped_column(String(8), default="tick")
+    provider_status: Mapped[str] = mapped_column(String(16))          # ok | stale | error | rate_limited | ...
+    error_status: Mapped[str] = mapped_column(Text, default="")
+    __table_args__ = (Index("ix_source_snapshots_received", "received_at"),)
+
+
+class SourceAgreementRow(Base):
+    __tablename__ = "source_agreement"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    checked_at: Mapped[datetime] = mapped_column(default=_now)
+    level: Mapped[str] = mapped_column(String(8))                      # GREEN | YELLOW | RED
+    execution_provider: Mapped[str] = mapped_column(String(24))
+    max_divergence_bp: Mapped[float | None] = mapped_column(Float, nullable=True)
+    reasons: Mapped[list[Any]] = mapped_column(default=list)
+    detail: Mapped[dict[str, Any]] = mapped_column(default=dict)
+    incident: Mapped[bool] = mapped_column(Boolean, default=False)
+    __table_args__ = (Index("ix_source_agreement_checked", "checked_at"),)
+
+
+class NewsItemRow(Base):
+    """A news story or an economic-calendar event. `key` identifies it, so a repeat is a duplicate and a changed
+    calendar value is a revision of the same row."""
+
+    __tablename__ = "news_items"
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(8))                       # news | event
+    title: Mapped[str] = mapped_column(Text)
+    publisher: Mapped[str] = mapped_column(String(64))
+    url: Mapped[str] = mapped_column(Text, default="")
+    published_at: Mapped[datetime | None] = mapped_column(nullable=True)  # for events: the scheduled time
+    received_at: Mapped[datetime] = mapped_column(default=_now)
+    topic: Mapped[str] = mapped_column(String(48), default="")
+    reliability: Mapped[str] = mapped_column(String(16), default="")      # official | established | unknown
+    event_status: Mapped[str] = mapped_column(String(12), default="")     # scheduled | released | revised
+    actual: Mapped[str] = mapped_column(String(32), default="")
+    forecast: Mapped[str] = mapped_column(String(32), default="")
+    previous: Mapped[str] = mapped_column(String(32), default="")
+    impact: Mapped[str] = mapped_column(String(12), default="")
+    ai_summary: Mapped[str] = mapped_column(Text, default="")
+    verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    duplicates: Mapped[int] = mapped_column(Integer, default=0)
+    revisions: Mapped[list[Any]] = mapped_column(default=list)
+    __table_args__ = (Index("ix_news_items_published", "published_at"),)
+
+
+class SentimentPostRow(Base):
+    __tablename__ = "sentiment_posts"
+    key: Mapped[str] = mapped_column(String(80), primary_key=True)     # "<source>:<post id>"
+    source: Mapped[str] = mapped_column(String(16))
+    post_id: Mapped[str] = mapped_column(String(48))
+    author: Mapped[str] = mapped_column(String(24), default="")         # a pseudonym (hash), never the handle
+    excerpt: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    received_at: Mapped[datetime] = mapped_column(default=_now)
+    engagement: Mapped[int] = mapped_column(Integer, default=0)
+    topic: Mapped[str] = mapped_column(String(24), default="")
+    label: Mapped[str] = mapped_column(String(12), default="")          # bullish | bearish | neutral
+    score: Mapped[float] = mapped_column(Float, default=0.0)            # -1 .. 1
+    status: Mapped[str] = mapped_column(String(12), default="ok")       # ok | duplicate | spam
+    text_hash: Mapped[str] = mapped_column(String(16), default="")
+    __table_args__ = (Index("ix_sentiment_posts_created", "created_at"),)
+
+
+class TradeIdeaRow(Base):
+    """A structured opinion from a person or an agent. Recorded and scored; it never triggers an order."""
+
+    __tablename__ = "trade_ideas"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    author: Mapped[str] = mapped_column(String(48))
+    author_kind: Mapped[str] = mapped_column(String(8))                 # user | agent
+    strategy: Mapped[str] = mapped_column(String(48), default="")
+    direction: Mapped[str] = mapped_column(String(4))                   # BUY | SELL
+    timeframe: Mapped[str] = mapped_column(String(8))
+    entry_low: Mapped[float] = mapped_column(Float)
+    entry_high: Mapped[float] = mapped_column(Float)
+    stop: Mapped[float] = mapped_column(Float)
+    target: Mapped[float] = mapped_column(Float)
+    thesis: Mapped[str] = mapped_column(Text)
+    expires_at: Mapped[datetime] = mapped_column()
+    outcome: Mapped[str] = mapped_column(String(16), default="OPEN")    # OPEN | WAITING | WIN | LOSS | EXPIRED...
+    outcome_r: Mapped[float | None] = mapped_column(Float, nullable=True)
+    entered_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(nullable=True)

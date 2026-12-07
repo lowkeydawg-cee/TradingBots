@@ -1,0 +1,19 @@
+# Multi-source XAU/USD verification (app/context/agreement.py). Prices are compared pairwise against the execution
+# source and NEVER averaged. Only the execution source (the app's market data / broker demo feed) is ever used for
+# simulated orders and decisions.
+#
+# GREEN  = execution and every configured reference are fresh, and every reference agrees within green_bp
+# YELLOW = monitoring only: new paper entries are blocked (a reference stale/missing, or divergence above green_bp)
+# RED    = new paper entries paused and a data-quality incident is logged (execution stale/missing, or divergence
+#          above red_bp)
+green_bp: 30            # 0.30%: about $8 at $2,650
+red_bp: 80              # 0.80%: anything beyond this means one source is wrong
+max_age_seconds:
+  execution: 180        # while the market is open
+  reference: 600        # free reference plans update more slowly
+# Yahoo's gold price is the COMEX future, which trades above spot by the carry (often 30-100 bp). The rolling median
+# of recent divergences is removed before comparing, so a sudden jump still shows. Spot-vs-spot pairs need none.
+basis:
+  mode: rolling_median  # rolling_median | none
+  window: 50            # recent fresh comparisons per reference
+  min_points: 10        # fewer than this: compare raw (and say so)

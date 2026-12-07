@@ -1,0 +1,16 @@
+# News and economic-event sources for the Context tab (app/context/news.py). Only public feeds meant for reuse.
+# reliability: official (the institution itself) | established (a known publisher or aggregator) | unknown
+# Nothing here changes a trade; high-impact scheduled events reach the risk engine only through the blackout windows.
+calendar:
+  name: ForexFactory calendar
+  url: https://nfs.faireconomy.media/ff_calendar_thisweek.json
+  reliability: established
+  countries: [USD]
+  impacts: [High, Medium]
+feeds:
+  - {name: Federal Reserve, url: "https://www.federalreserve.gov/feeds/press_all.xml", reliability: official}
+  - {name: U.S. Bureau of Labor Statistics, url: "https://www.bls.gov/feed/bls_latest.rss", reliability: official}
+  # add a publisher feed like this (reliability established, shown as unverified until a second source agrees):
+  # - {name: Example Publisher, url: "https://example.com/rss", reliability: established}
+max_items_per_feed: 30
+refresh_minutes: 30
