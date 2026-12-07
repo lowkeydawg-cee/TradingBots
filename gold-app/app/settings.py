@@ -49,7 +49,10 @@ class Settings(BaseSettings):
     trading_enabled: bool = Field(default=False, alias="TRADING_ENABLED")
 
     database_url: str = Field(default="postgresql+psycopg://gold:gold@localhost:5432/gold", alias="DATABASE_URL")
-    market_data_source: Literal["yahoo", "oanda", "csv"] = Field(default="yahoo", alias="MARKET_DATA_SOURCE")
+    # deriv = Deriv's public price service (live bid/ask, market data only, no account): the owner's choice of
+    # primary demo price source (2026-12-07), since OANDA does not serve Rwanda.
+    market_data_source: Literal["yahoo", "oanda", "csv", "deriv"] = Field(default="yahoo", alias="MARKET_DATA_SOURCE")
+    deriv_app_id: str = Field(default="1089", alias="DERIV_APP_ID")
     market_data_csv: str = Field(default="", alias="MARKET_DATA_CSV")
     # Optional second price source, used only to cross-check the first. Empty = single-source mode (research only,
     # no demo orders). twelvedata = spot XAU/USD (free key in TWELVEDATA_API_KEY); stooq = daily spot gold (often

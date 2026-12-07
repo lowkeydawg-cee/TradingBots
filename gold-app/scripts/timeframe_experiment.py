@@ -21,24 +21,29 @@ from app.settings import Settings
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--source", default="both", choices=["both", "stored"])
+    ap.add_argument("--provider", default=None, help="use the stored archive of this provider (e.g. deriv after "
+                    "scripts/import_history.py); default: the app's own market data source")
     ap.add_argument("--skip-lookahead", action="store_true", help="faster; the saved report then says 'not run'")
     a = ap.parse_args()
     configure_logging("WARNING", False)
     c = build(Settings(), create_tables=True)
-    m5, label = experiment.dataset(c, a.source)
+    from app.market_data import manifest
+    m5, label = experiment.dataset(c, a.source, a.provider)
     print(f"{len(m5)} five-minute candles from {label}: {m5.index[0]} to {m5.index[-1]}")
-    rep = experiment.run(m5, c.limits, c.instrument, c.blackout, label, check_lookahead=not a.skip_lookahead)
+    rep = experiment.run(m5, c.limits, c.instrument, c.blackout, label, check_lookahead=not a.skip_lookahead,
+                         manifest=manifest.latest(a.provider or c.provider.name))
     path = experiment.save(rep)
     dq = rep["data_quality"]
     print(f"data: {dq['missing_m5_candles']} missing M5 candles ({dq['missing_share']}), {dq['stale_events']} "
           f"stale events, incomplete buckets dropped {dq['incomplete_buckets_dropped']}")
     print("periods:", rep["periods"])
     for mode in ("standalone", "top_down"):
-        print(f"\n=== {mode} (ranked on out-of-sample only) ===")
+        print(f"\n=== {mode} (ranked on the evaluated period, never training) ===")
         for r in rep[mode]["ranking"]:
             print(f"{r['rank']:2} {r['strategy']:22} {r['combination']:34} trades {r['oos_trades']:4} "
-                  f"exp {r['oos_expectancy_r']}R  PF {r['oos_profit_factor']}  DD {r['oos_max_drawdown_pct']}  "
-                  f"{r['sample_size']}  look-ahead {r['lookahead']}")
+                  f"exp {r['oos_expectancy_r']}R  stressed {r['stressed_expectancy_r']}R  PF {r['oos_profit_factor']}"
+                  f"  DD {r['oos_max_drawdown_pct']}  {r['label']}  look-ahead {r['lookahead']}")
+    print("\nrun", rep["run_id"], rep["registry"]["code_commit"], "holdout", rep["registry"]["holdout"])
     print("\n" + "\n".join(rep["warnings"]))
     print("saved", path)
 

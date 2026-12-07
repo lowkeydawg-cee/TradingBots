@@ -132,15 +132,18 @@ def experiment_registry(n: int = Query(30, ge=1, le=200)) -> dict[str, Any]:
 
 @router.post("/experiment")
 def experiment_run(source: str = Query("both", pattern="^(both|stored)$"),
+                   provider: str | None = Query(None, pattern="^(yahoo|deriv|twelvedata|oanda|csv)$"),
                    lookahead: bool = True, c: Container = Depends(container)) -> dict[str, Any]:
     """Runs the controlled multi-timeframe experiment (computes a report only; it cannot trade)."""
     from app.backtesting import experiment
     if not _heavy.acquire(blocking=False):
         raise HTTPException(409, "a test is already running")
     try:
-        m5, label = experiment.dataset(c, source)
+        from app.market_data import manifest
+        m5, label = experiment.dataset(c, source, provider)
         try:
-            rep = experiment.run(m5, c.limits, c.instrument, c.blackout, label, check_lookahead=lookahead)
+            rep = experiment.run(m5, c.limits, c.instrument, c.blackout, label, check_lookahead=lookahead,
+                                 manifest=manifest.latest(provider or c.provider.name))
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         experiment.save(rep)
