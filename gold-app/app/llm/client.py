@@ -43,6 +43,7 @@ class Purpose(StrEnum):
     DATA_QUALITY_INCIDENT = "data_quality_incident"
     STRATEGY_DRIFT = "strategy_drift"
     VERSION_COMPARISON = "version_comparison"
+    NEWS_SUMMARY = "news_summary"
 
 
 @dataclass

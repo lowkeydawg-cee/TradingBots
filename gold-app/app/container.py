@@ -5,7 +5,8 @@ Order code (executors) is only constructed in paper mode; in research mode `exec
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Any
 
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -35,6 +36,7 @@ class Container:
     risk: RiskEngine
     executor: Executor | None
     notifier: Notifier
+    references: list[Any] = field(default_factory=list)      # reference price sources: verification only
 
     @property
     def secondary_name(self) -> str | None:
@@ -82,6 +84,11 @@ def build_executor(s: Settings, sessions: sessionmaker[Session]) -> Executor | N
     return PaperExecutor(s, sessions)
 
 
+def build_references(s: Settings) -> list[Any]:
+    from app.context.sources import build_references as _refs
+    return _refs(s)
+
+
 def build(settings: Settings, provider: MarketDataProvider | None = None, create_tables: bool = False,
           secondary: MarketDataProvider | None = None) -> Container:
     s = validate_startup(settings)
@@ -95,4 +102,4 @@ def build(settings: Settings, provider: MarketDataProvider | None = None, create
     secondary = secondary or build_secondary(s, instrument)
     return Container(s, sessions, limits, instrument, blackout, provider, CandleService(provider, sessions, secondary),
                      SignalEngine(limits, blackout), RiskEngine(limits, instrument, blackout),
-                     build_executor(s, sessions), Notifier(s))
+                     build_executor(s, sessions), Notifier(s), build_references(s))

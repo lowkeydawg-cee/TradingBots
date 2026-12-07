@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 
+import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
@@ -125,3 +126,22 @@ def test_smc_view_and_strategy_comparison(local: TestClient, monkeypatch, tmp_pa
     assert rep["verdict"] and rep["benchmark_buy_and_hold"]
     assert local.get("/api/compare/latest").json()["id"] == rep["id"]
     assert len(list(tmp_path.glob("*.json"))) == 6
+
+
+def test_context_and_experiment_endpoints(local) -> None:  # type: ignore[no-untyped-def]
+    src = local.get("/api/sources").json()
+    assert src["level"] is None and "never averaged" in src["rule"]
+    assert local.get("/api/news").json()["items"] == []
+    sent = local.get("/api/sentiment").json()
+    assert sent["sample_size"] == 0 and "observational" in sent["note"]
+    assert local.post("/api/sentiment/refresh").status_code == 400           # no source configured
+    body = {"direction": "BUY", "timeframe": "H1", "entry_low": 99, "entry_high": 101, "stop": 95, "target": 110,
+            "thesis": "Holding support after the data", "expires_at": "2099-01-01T00:00:00Z", "author": "Saint"}
+    assert local.post("/api/ideas", json=body).status_code == 400            # more than 60 days ahead
+    body["expires_at"] = (pd.Timestamp.now(tz="UTC") + pd.Timedelta(days=2)).isoformat()
+    r = local.post("/api/ideas", json=body)
+    assert r.status_code == 200 and "never places" in r.json()["note"]
+    assert local.post("/api/ideas", json={**body, "stop": 105}).status_code == 422
+    ideas_ = local.get("/api/ideas").json()
+    assert ideas_["ideas"][0]["outcome"] == "WAITING" and ideas_["performance"]["by_author"]
+    assert "note" in local.get("/api/experiment").json()
