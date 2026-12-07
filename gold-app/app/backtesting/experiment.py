@@ -16,9 +16,10 @@ times known in advance. `lookahead_check` re-runs every combination on the five-
 identical decisions.
 
 Evidence (stage 1 of the scientific-testing plan): every combination is run under three cost scenarios
-(optimistic / central / stressed; fast timeframes get stricter stress, including a one-candle entry delay) and
-before costs; trades touching stop and target in one candle are flagged; bootstrap and trade-order ranges are
-reported; one evidence gate (evidence_gate.py) labels every row; the holdout stays SEALED until the design is frozen
+(optimistic / central / stressed costs, plus an entry-delay run that acts one candle late on fast timeframes; costs
+and timing are stressed SEPARATELY so higher costs can never look like an improvement) and before costs; trades
+touching stop and target in one candle are flagged; bootstrap and trade-order ranges are reported; one evidence
+gate (evidence_gate.py) labels every row; the holdout stays SEALED until the design is frozen
 (registry.py); every run is recorded with code, data and design hashes.
 
 Nothing here is a forecast or a promise of profit. A sample-size label is an evidence level, not proof.

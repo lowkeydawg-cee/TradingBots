@@ -84,7 +84,10 @@ def test_widening_schedule_and_entry_delay() -> None:
     assert costs_model.delay(dec, 1)["decision"].tolist()[:2] == [Decision.NO_TRADE.value, Decision.BUY.value]
     cfg = ex.load_config()
     fast, slow = costs_model.scenario(cfg, "stressed", True), costs_model.scenario(cfg, "stressed", False)
-    assert fast["spread_mult"] > slow["spread_mult"] and fast["entry_delay_bars"] > slow["entry_delay_bars"]
+    assert fast["spread_mult"] > slow["spread_mult"]
+    assert fast["entry_delay_bars"] == slow["entry_delay_bars"] == 0        # cost stress never moves the timing
+    assert costs_model.scenario(cfg, "entry_delay", True)["entry_delay_bars"] == 1
+    assert costs_model.scenario(cfg, "entry_delay", False)["entry_delay_bars"] == 0
 
 
 # --- uncertainty ----------------------------------------------------------------------------------------------
@@ -122,6 +125,9 @@ def test_gate_labels() -> None:
     assert lab(_res(120, 0.3, largest_loss_r=-3.5)) == "REJECTED"   # catastrophic single loss
     assert lab(_res(120, 0.3, max_drawdown_pct=0.25)) == "REJECTED"
     assert lab(_res(120, 0.3, stressed=-0.1)) == "FRAGILE"
+    delayed = _res(120, 0.3)
+    delayed["scenarios"]["entry_delay"] = {"expectancy_r": -0.2, "trades": 118, "entry_delay_bars": 1}
+    assert lab(delayed) == "FRAGILE"
     assert lab(_res(120, 0.3, top2_share=0.7)) == "FRAGILE"         # rests on one or two trades
     assert lab(_res(120, 0.3, best_month_share=0.8)) == "FRAGILE"   # one lucky month
     assert lab(_res(120, 0.3, evaluated="validation", holdout="sealed")) == "PRELIMINARY"
@@ -164,6 +170,15 @@ def test_every_row_has_a_label_scenarios_and_the_registry(report: dict[str, Any]
     assert "variants" in report["multiple_testing"]["warning"]
     for row in report["standalone"]["ranking"]:
         assert "label" in row and "evaluated_on" in row
+
+
+def test_higher_costs_never_improve_a_result(report: dict[str, Any]) -> None:
+    for r in report["standalone"]["results"] + report["top_down"]["results"]:
+        sc = r.get("scenarios") or {}
+        c, s, o, b = (sc.get(k, {}).get("total_pnl") for k in ("central", "stressed", "optimistic", "before_costs"))
+        if None in (c, s, o, b):
+            continue
+        assert b >= o - 1e-6 and o >= c - 1e-6 and c >= s - 1e-6, (r["strategy"], r["combination"], b, o, c, s)
 
 
 def test_waterfall_accounts_for_every_candle(report: dict[str, Any]) -> None:

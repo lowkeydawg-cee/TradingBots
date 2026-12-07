@@ -15,9 +15,11 @@ costs:
 cost_scenarios:                        # multiples of the costs above; identical for every strategy and timeframe
   optimistic: {spread_mult: 0.7, slippage_mult: 0.5, entry_delay_bars: 0, widening: false}
   central:    {spread_mult: 1.0, slippage_mult: 1.0, entry_delay_bars: 0, widening: true}
-  stressed:                            # fast = M5, M10 and five-minute entries: stricter execution stress
+  stressed:                            # costs only (same signals, same timing); fast = M5, M10, five-minute entries
     {spread_mult: 2.0, slippage_mult: 2.0, entry_delay_bars: 0, widening: true,
-     fast: {spread_mult: 3.0, slippage_mult: 3.0, entry_delay_bars: 1}}
+     fast: {spread_mult: 3.0, slippage_mult: 3.0}}
+  entry_delay:                         # timing only (central costs): fast timeframes act one candle late
+    {spread_mult: 1.0, slippage_mult: 1.0, entry_delay_bars: 0, widening: true, fast: {entry_delay_bars: 1}}
 spread_widening:                       # the largest multiplier applies; documented assumptions, not measurements
   hours:
     - {name: rollover, utc_hours: [21, 22], mult: 2.5}        # around 17:00 New York, spreads widen sharply
