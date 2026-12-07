@@ -49,9 +49,10 @@ class Settings(BaseSettings):
     trading_enabled: bool = Field(default=False, alias="TRADING_ENABLED")
 
     database_url: str = Field(default="postgresql+psycopg://gold:gold@localhost:5432/gold", alias="DATABASE_URL")
-    # deriv = Deriv's public price service (live bid/ask, market data only, no account): the owner's choice of
-    # primary demo price source (2026-12-07), since OANDA does not serve Rwanda.
-    market_data_source: Literal["yahoo", "oanda", "csv", "deriv"] = Field(default="yahoo", alias="MARKET_DATA_SOURCE")
+    # twelvedata = spot XAU/USD from Twelve Data (free key): the main price from Rwanda, where Deriv and OANDA are
+    # blocked (2026-12-07). deriv = Deriv's public price service (market data only), kept for other locations.
+    market_data_source: Literal["yahoo", "oanda", "csv", "deriv", "twelvedata"] = Field(
+        default="yahoo", alias="MARKET_DATA_SOURCE")
     deriv_app_id: str = Field(default="1089", alias="DERIV_APP_ID")
     market_data_csv: str = Field(default="", alias="MARKET_DATA_CSV")
     # Optional second price source, used only to cross-check the first. Empty = single-source mode (research only,
@@ -157,6 +158,8 @@ def validate_startup(s: Settings) -> Settings:
         raise ConfigurationError("MARKET_DATA_SOURCE=csv needs MARKET_DATA_CSV")
     if s.secondary_market_data_source == "csv" and not s.secondary_market_data_csv:
         raise ConfigurationError("SECONDARY_MARKET_DATA_SOURCE=csv needs SECONDARY_MARKET_DATA_CSV")
+    if s.market_data_source == "twelvedata" and not s.twelvedata_api_key.get_secret_value():
+        raise ConfigurationError("MARKET_DATA_SOURCE=twelvedata needs TWELVEDATA_API_KEY")
     if s.secondary_market_data_source == "twelvedata" and not s.twelvedata_api_key.get_secret_value():
         raise ConfigurationError("SECONDARY_MARKET_DATA_SOURCE=twelvedata needs TWELVEDATA_API_KEY")
     return s

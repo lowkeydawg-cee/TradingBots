@@ -73,3 +73,17 @@ Back-tests use only news the app knew at each decision time (`app/context/point_
   news rules used.
 - Each result reports `news_blocked_signals`: buy or sell signals the news rule removed, counted separately and never
   traded.
+
+## Twelve Data as the main price and history source (replaces Deriv, blocked from Rwanda)
+
+- `MARKET_DATA_SOURCE=twelvedata` makes Twelve Data's spot XAU/USD the execution price: a one-minute quote with its
+  source time (fresh enough for the 180-second freshness rule) and candles M5 to D. One price per bar, so the spread
+  stays an assumed, labelled model.
+- The free plan allows 8 requests a minute and 800 a day. The adapter counts both and refuses a request that would
+  break either (a data-quality error, never a silent wait); short caches stop repeated reads spending twice.
+- History: `python scripts/import_history.py --provider twelvedata --months 24` pages back month by month (about two
+  requests per month of M5), paced for the free plan, and writes a provenance manifest. Then
+  `python scripts/timeframe_experiment.py --provider twelvedata --source stored`.
+- Reference for the GREEN / YELLOW / RED check: `REFERENCE_SOURCES=binance_paxg` (PAX Gold bid/ask from Binance's
+  public data, no key). PAXG is a gold token, not spot, so its steady gap is removed by the rolling-median basis
+  before comparing; only a sudden divergence shows. A source is never checked against itself.

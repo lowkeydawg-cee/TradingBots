@@ -47,6 +47,10 @@ class Container:
 def build_provider(s: Settings, instrument: Instrument) -> MarketDataProvider:
     if s.market_data_source == "csv":
         return CsvProvider(s.market_data_csv, instrument.assumed_spread_usd, s.granularity)
+    if s.market_data_source == "twelvedata":
+        from app.market_data.twelvedata_adapter import TwelveDataGold
+
+        return TwelveDataGold(s.twelvedata_api_key.get_secret_value(), instrument.assumed_spread_usd)
     if s.market_data_source == "deriv":
         from app.market_data.deriv_adapter import DerivGold
 
