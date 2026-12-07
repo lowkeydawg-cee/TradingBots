@@ -570,20 +570,31 @@ async function loadSignals() {
 }
 state.expMode = "standalone";
 const EVID_TONE = { exploratory: "no", preliminary: "MIXED", meaningful: "ok", "stronger evidence": "ok" };
+// only a PROVISIONAL LEADER may look positive; every other label is neutral or a warning
+const LABEL_TONE = { "PROVISIONAL LEADER": "ok", PRELIMINARY: "MIXED", EXPLORATORY: "no", INCONCLUSIVE: "no", FRAGILE: "no", REJECTED: "no" };
 function renderExp() {
   const x = state.exp || {};
   if (!x.standalone) { $("#exp").innerHTML = `<p class="empty">${esc(x.note || x.error || "No experiment yet.")}</p>`; return; }
   $$("#expMode button").forEach((b) => b.classList.toggle("on", b.dataset.m === state.expMode));
   const f2 = (v) => v == null ? "—" : Number(v).toFixed(2), dq = x.data_quality || {}, rows = x[state.expMode].ranking;
-  $("#exp").innerHTML = `<p class="muted">${esc(x.source)} · ${esc((x.periods.start || "").slice(0, 10))} to ${esc((x.periods.end || "").slice(0, 10))} · unseen from ${esc((x.periods.out_of_sample_from || "").slice(0, 10))} · run ${when(x.created)}</p>
-    <p class="hint">Data: ${esc(dq.missing_m5_candles)} missing five-minute candles, ${esc(dq.stale_events)} stale stretches. Missing data is never counted as "no trade".</p>
-    <div class="tscroll"><table class="stack"><thead><tr><th>#</th><th>Strategy</th><th>Timeframes</th><th>Trades</th><th>Per trade</th><th>Profit factor</th><th>Worst drop</th><th>Months up</th><th>Evidence</th></tr></thead><tbody>
+  const reg = x.registry || {}, sealed = reg.holdout === "sealed";
+  $("#exp").innerHTML = `<p class="muted">${esc(x.source)} · ${esc((x.periods.start || "").slice(0, 10))} to ${esc((x.periods.end || "").slice(0, 10))} · ${sealed ? "judged on validation (holdout sealed)" : "holdout from " + esc((x.periods.out_of_sample_from || "").slice(0, 10))} · run ${when(x.created)}</p>
+    ${reg.run_id ? `<p class="hint">Run ${esc(reg.run_id)} · code ${esc(reg.code_commit)} · data ${esc(reg.dataset_hash)} · design ${esc(reg.design_hash)} · ${esc(reg.variants_tried)} variants tried</p>` : ""}
+    <p class="hint">Data: ${esc(dq.calendar_months ?? "?")} months, coverage ${pct(dq.coverage)}, ${esc(dq.missing_m5_candles)} missing five-minute candles, ${esc(dq.stale_events)} stale stretches. Missing data is never counted as "no trade".</p>
+    <div class="tscroll"><table class="stack"><thead><tr><th>#</th><th>Strategy</th><th>Timeframes</th><th>Trades</th><th>Per trade</th><th>Stressed</th><th>Profit factor</th><th>Worst drop</th><th>Months up</th><th>Label</th></tr></thead><tbody>
     ${rows.map((r) => `<tr><td data-k="#">${r.rank}</td><td data-k="Strategy"><b>${esc(NAMES[r.strategy] || r.strategy)}</b></td><td data-k="Timeframes">${esc(r.combination)}</td>
-      <td data-k="Trades">${r.oos_trades}</td><td data-k="Per trade">${f2(r.oos_expectancy_r)}R</td><td data-k="Profit factor">${f2(r.oos_profit_factor)}</td>
+      <td data-k="Trades">${r.oos_trades}</td><td data-k="Per trade">${f2(r.oos_expectancy_r)}R${r.expectancy_range_r ? `<div class="muted">${f2(r.expectancy_range_r[0])} to ${f2(r.expectancy_range_r[1])}</div>` : ""}</td>
+      <td data-k="Stressed">${f2(r.stressed_expectancy_r)}R</td><td data-k="Profit factor">${f2(r.oos_profit_factor)}</td>
       <td data-k="Worst drop">${pct(r.oos_max_drawdown_pct)}</td><td data-k="Months up">${pct(r.profitable_months_pct)}</td>
-      <td data-k="Evidence"><span class="badge ${EVID_TONE[r.sample_size] ?? ""}">${esc(r.sample_size)}</span>${r.lookahead && r.lookahead !== "passed" ? `<div class="muted">look-ahead ${esc(r.lookahead)}</div>` : ""}</td></tr>`).join("")}
+      <td data-k="Label"><span class="badge ${LABEL_TONE[r.label] ?? ""}">${esc(r.label || r.sample_size)}</span><div class="muted">${esc(r.sample_size)}</div>${r.lookahead && r.lookahead !== "passed" ? `<div class="muted">look-ahead ${esc(r.lookahead)}</div>` : ""}${(r.label_reasons || []).length ? `<div class="muted">${esc(r.label_reasons[0])}</div>` : ""}</td></tr>`).join("")}
     </tbody></table></div>
-    <ul class="hint">${x.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`;
+    <ul class="hint">${x.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>
+    ${state.expMode === "standalone" && (x.waterfall || []).length ? `<h3>Why candles did not trade (first rule that stopped each one)</h3>
+    <div class="tscroll"><table class="stack"><thead><tr><th>Strategy</th><th>TF</th><th>Candles</th><th>Data problems</th><th>News</th><th>Session</th><th>No setup</th><th>Risk</th><th>Traded</th></tr></thead><tbody>
+    ${x.waterfall.filter((w) => !w.error).map((w) => { const c = w.categories || {}; return `<tr><td data-k="Strategy">${esc(NAMES[w.strategy] || w.strategy)}</td><td data-k="TF">${esc(w.timeframe)}</td><td data-k="Candles">${w.candles}</td>
+      <td data-k="Data problems">${(c.DATA_UNAVAILABLE || 0) + (c.DATA_STALE || 0) + (c.DATA_DISAGREEMENT || 0)}</td><td data-k="News">${c.NO_TRADE_NEWS || 0}</td><td data-k="Session">${c.NO_TRADE_SESSION || 0}</td>
+      <td data-k="No setup">${c.NO_TRADE_SETUP || 0}</td><td data-k="Risk">${c.NO_TRADE_RISK || 0}</td><td data-k="Traded">${w.approved}</td></tr>`; }).join("")}
+    </tbody></table></div>` : ""}`;
 }
 $$("#expMode button").forEach((b) => b.onclick = () => { state.expMode = b.dataset.m; renderExp(); });
 $("#btnExperiment").addEventListener("click", (e) => withBusy(e.currentTarget, "Running…", async () => {

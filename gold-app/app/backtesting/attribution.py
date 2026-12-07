@@ -83,12 +83,12 @@ def _join(*parts: tuple[str, Any]) -> list[str]:
 
 
 def bar_reasons(spec: StrategySpec, df: pd.DataFrame, g: Granularity, params: Any,
-                blackout: NewsBlackout | None) -> pd.DataFrame:
+                blackout: NewsBlackout | None, bias: tuple[pd.DataFrame, Granularity] | None = None) -> pd.DataFrame:
     """One row per candle: decision (after the news rule), first_reason, all_reasons (';'-joined), candidate."""
     n = len(df)
     news = _news(df, g, blackout)
     if spec.id in (smc_strategy.STRATEGY_ID, smc_strategy.BALANCED_ID):
-        htf, hg = htf_for(df, g)
+        htf, hg = bias if bias is not None else htf_for(df, g)
         dec, _ = smc_strategy.analyze(df, htf, g, hg, params, blackout, detail_for="none", attribution=True,
                                       strategy_id=spec.id)
         gates = {"WARMUP", "DATA_GAP", "BIAS_UNCERTAIN", "BIAS_RANGING", "ABNORMAL_VOLATILITY", "OUTSIDE_SESSION",
@@ -146,7 +146,8 @@ def bar_reasons(spec: StrategySpec, df: pd.DataFrame, g: Granularity, params: An
                               ("news_blackout", news[i])))
     else:
         raise KeyError(f"no attribution rules for {spec.id}")
-    dec = spec.decide(df, htf_for(df, g)[0], g, htf_for(df, g)[1], params, None)["decision"].to_numpy().copy()
+    b_df, b_g = bias if bias is not None else htf_for(df, g)
+    dec = spec.decide(df, b_df, g, b_g, params, None)["decision"].to_numpy().copy()
     dec[news] = Decision.NO_TRADE.value
     out = pd.DataFrame({"decision": dec, "first_reason": [x[0] if x else "" for x in rows],
                         "all_reasons": [";".join(x) for x in rows], "candidate": cand}, index=df.index)
@@ -174,13 +175,13 @@ def _counts(series: pd.Series, total: int) -> dict[str, dict[str, float | int]]:
 
 def report_one(spec: StrategySpec, df: pd.DataFrame, g: Granularity, limits: RiskLimits, instrument: Instrument,
                costs: Costs = Costs(), blackout: NewsBlackout | None = None, balance: float = 10_000.0,
-               params: Any = None) -> dict[str, Any]:
+               params: Any = None, bias: tuple[pd.DataFrame, Granularity] | None = None) -> dict[str, Any]:
     params = params if params is not None else spec.params
     base = {"id": spec.id, "version": spec.version, "granularity": g.value, "mapping": MAPPING_NOTES.get(spec.id, ""),
             "period": [str(df.index[0]), str(df.index[-1])] if len(df) else None}
     try:
-        bars = bar_reasons(spec, df, g, params, blackout)
-        r = _run(spec, df, g, params, limits, instrument, costs, blackout, None, balance)
+        bars = bar_reasons(spec, df, g, params, blackout, bias)
+        r = _run(spec, df, g, params, limits, instrument, costs, blackout, None, balance, bias)
     except Exception as exc:  # recorded, never hidden: the report says the strategy could not be measured
         return {**base, "error": f"{type(exc).__name__}: {exc}"[:300], "candles_evaluated": len(df),
                 "first_reason_all_candles": _counts(pd.Series(["unknown_error"] * len(df)), len(df))}

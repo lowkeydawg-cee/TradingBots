@@ -48,8 +48,11 @@ def htf_for(df: pd.DataFrame, g: Granularity) -> tuple[pd.DataFrame, Granularity
 
 
 def decisions_for(spec: StrategySpec, df: pd.DataFrame, g: Granularity, params: Any,
-                  blackout: NewsBlackout | None) -> pd.DataFrame:
-    htf, hg = htf_for(df, g)
+                  blackout: NewsBlackout | None,
+                  bias: tuple[pd.DataFrame, Granularity] | None = None) -> pd.DataFrame:
+    """`bias` overrides where the higher timeframe comes from (the M5-H1 experiment reads it from the same
+    timeframe in standalone mode)."""
+    htf, hg = bias if bias is not None else htf_for(df, g)
     dec = spec.decide(df, htf, g, hg, params, None)[COLUMNS].copy()
     if blackout is not None:                         # identical news rule for every strategy
         close_t = df.index + pd.Timedelta(seconds=g.seconds)
@@ -60,8 +63,9 @@ def decisions_for(spec: StrategySpec, df: pd.DataFrame, g: Granularity, params: 
 
 def _run(spec: StrategySpec, df: pd.DataFrame, g: Granularity, params: Any, limits: RiskLimits,
          instrument: Instrument, costs: Costs, blackout: NewsBlackout | None, start: pd.Timestamp | None,
-         balance: float) -> BacktestResult:
-    dec = decisions_for(spec, df, g, params, blackout)
+         balance: float, bias: tuple[pd.DataFrame, Granularity] | None = None) -> BacktestResult:
+    dec = (decisions_for(spec, df, g, params, blackout) if bias is None
+           else decisions_for(spec, df, g, params, blackout, bias))
     if start is not None:                            # earlier candles are warm-up only: no trades from them
         dec.loc[dec.index < start, "decision"] = Decision.NO_TRADE.value
     r = run_backtest(df, g, limits, instrument, params, costs, balance, decisions=dec)
