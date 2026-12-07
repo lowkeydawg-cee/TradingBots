@@ -1,0 +1,19 @@
+# Public sentiment (app/context/sentiment.py): OBSERVATIONAL CONTEXT ONLY. It is never verified information and never
+# a trade trigger. Only official, permitted APIs: the Stocktwits public stream API and Reddit's OAuth API (a free
+# "script" app; REDDIT_CLIENT_ID / REDDIT_CLIENT_SECRET in .env). Turn sources on with SENTIMENT_SOURCES.
+# Stored per post: a short excerpt only (not the full text), a pseudonym (hash) instead of the user name.
+stocktwits:
+  symbols: [XAUUSD, GLD]
+reddit:
+  subreddits: [Gold, Forex]
+  must_mention: [gold, xau, bullion]
+  user_agent: "linux:gold-app:1.0 (personal research dashboard)"
+excerpt_chars: 200
+window_hours: 24          # the snapshot covers posts from the last day
+min_sample: 30            # fewer posts than this = "small sample" (shown, but flagged)
+refresh_minutes: 30
+spam:
+  max_links: 2
+  max_cashtags: 4
+  max_posts_per_author: 5   # per fetch
+label_threshold: 0.2      # score above +0.2 bullish, below -0.2 bearish

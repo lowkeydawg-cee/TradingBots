@@ -15,3 +15,4 @@ purposes:
   data_quality_incident:    {min_gap_hours: 6,   prompt_version: data-incident-v1}
   strategy_drift:           {min_gap_hours: 24,  prompt_version: drift-v1}
   version_comparison:       {min_gap_hours: 24,  prompt_version: referee-explain-v1}
+  news_summary:             {min_gap_hours: 4,   prompt_version: news-summary-v1}   # one batch of high-impact items

@@ -161,3 +161,11 @@ th { color: var(--muted); font-weight: 600; font-size: 12.5px; }
 .bar-row { display: grid; grid-template-columns: minmax(120px, 1.2fr) 2fr auto; gap: 10px; align-items: center; font-size: 13px; }
 .bar-row .progress { margin: 0; }
 @media (max-width: 560px) { .bar-row { grid-template-columns: 1fr auto; } .bar-row .progress { grid-column: 1 / -1; } }
+
+/* trade-idea form */
+.form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 8px 0 14px; }
+.form-grid label { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; }
+.form-grid .wide { grid-column: 1 / -1; }
+.form-grid textarea { min-height: 60px; }
+.form-grid input, .form-grid select, .form-grid textarea { font: inherit; padding: 6px; border-radius: 6px;
+  border: 1px solid var(--line, #ccc); background: transparent; color: inherit; }

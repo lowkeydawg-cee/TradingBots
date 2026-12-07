@@ -78,6 +78,13 @@ class Settings(BaseSettings):
     # optional: Claude for written explanations (weekly report, referee explanation, data incidents). Never per candle.
     anthropic_api_key: SecretStr = Field(default=SecretStr(""), alias="ANTHROPIC_API_KEY")
     twelvedata_api_key: SecretStr = Field(default=SecretStr(""), alias="TWELVEDATA_API_KEY")
+    # Independent reference prices for the GREEN/YELLOW/RED check (never used for orders): twelvedata,alphavantage
+    reference_sources: str = Field(default="", alias="REFERENCE_SOURCES")
+    alphavantage_api_key: SecretStr = Field(default=SecretStr(""), alias="ALPHAVANTAGE_API_KEY")
+    # Public sentiment (observational context only): stocktwits,reddit. Reddit needs a free script app's id/secret.
+    sentiment_sources: str = Field(default="", alias="SENTIMENT_SOURCES")
+    reddit_client_id: SecretStr = Field(default=SecretStr(""), alias="REDDIT_CLIENT_ID")
+    reddit_client_secret: SecretStr = Field(default=SecretStr(""), alias="REDDIT_CLIENT_SECRET")
     sibling_env: Path = Field(default=ROOT.parent / "pairs-bot" / ".env", alias="SIBLING_ENV")
 
     def model_post_init(self, __context: object) -> None:
@@ -122,7 +129,11 @@ class Settings(BaseSettings):
                 "password_set": bool(self.dashboard_password.get_secret_value()),
                 "phone_alerts": bool(self.ntfy_topic.get_secret_value()),
                 "llm_key_set": bool(self.anthropic_api_key.get_secret_value()),
-                "twelvedata_key_set": bool(self.twelvedata_api_key.get_secret_value())}
+                "twelvedata_key_set": bool(self.twelvedata_api_key.get_secret_value()),
+                "reference_sources": self.reference_sources or None,
+                "alphavantage_key_set": bool(self.alphavantage_api_key.get_secret_value()),
+                "sentiment_sources": self.sentiment_sources or None,
+                "reddit_app_set": bool(self.reddit_client_id.get_secret_value())}
 
 
 def validate_startup(s: Settings) -> Settings:

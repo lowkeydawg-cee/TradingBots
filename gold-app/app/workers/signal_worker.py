@@ -111,6 +111,17 @@ def data_gate(c: Container, now: datetime | None = None) -> dict[str, Any] | Non
     return {"status": "data", "state": state.value, "data_status": q.status, "problems": q.problems, "decision": None}
 
 
+AGREEMENT_GATE = True      # tests of the order path switch this off; the multi-source check decides in the app
+
+
+def agreement_gate(c: Container, now: datetime) -> tuple[bool, str]:
+    """New paper entries need a recent GREEN multi-source check (app/context/verification.py)."""
+    if not AGREEMENT_GATE:
+        return True, "agreement gate off"
+    from app.context import verification
+    return verification.entries_allowed(c.sessions, now=now)
+
+
 def run_once(c: Container, now: datetime | None = None, quote: Quote | None = None,
              assumed: bool = True) -> dict[str, Any]:
     now = now or datetime.now(UTC)
@@ -149,6 +160,9 @@ def run_once(c: Container, now: datetime | None = None, quote: Quote | None = No
             state = DecisionState.CANDIDATE_TRADE
             why = [q.message if q.single_source else "research mode: advice only" if c.executor is None
                    else "no price quote" if quote is None else q.message]
+        elif not (agree := agreement_gate(c, now))[0]:
+            # YELLOW or RED source agreement: monitoring only, no new demo entry
+            state, why = DecisionState.CANDIDATE_TRADE, [agree[1]]
         else:
             order_result = place(c, proposal.proposal_id, risk, proposal, quote)
             if order_result.get("status") != OrderStatus.FILLED.value:
