@@ -55,3 +55,21 @@ The verdict rule is fixed in advance: at least 30 trades, profit after costs, an
 - `MARKET_DATA_SOURCE=deriv` makes Deriv the app's own price source: a live two-sided quote (bid and ask) with the
   source timestamp. Deriv's tick stream is a sampled feed, not every market trade, and its candles are built from one
   quote price per tick. Both limitations are written into every manifest.
+
+## Point-in-time news (stage 4)
+
+Back-tests use only news the app knew at each decision time (`app/context/point_in_time.py`).
+
+- Recurring rules in `config/news_blackouts.yaml` (first-Friday jobs report, daily rollover, weekly reopen) apply to
+  the whole history, because they are known in advance.
+- Stored calendar events (from the Context tab) block trading at their scheduled time, but only from the moment the
+  app first received each event (`received_at`). An event learned after it happened never blocks a past trade.
+- `data/raw/calendar.csv` is left out of back-tests: it is overwritten weekly and records no first-known time. The
+  live desk still uses it.
+- Released and revised values are rebuilt as they stood at any moment (`value_at`); the Context API shows each
+  event's `first_known` values. Back-tests never read actual, forecast or previous values.
+- No past calendar is stored and none is guessed (an LLM never fills in historical news). Before the first stored
+  event, history has recurring rules only; the run registry's `news_data` says so and carries a hash of the exact
+  news rules used.
+- Each result reports `news_blocked_signals`: buy or sell signals the news rule removed, counted separately and never
+  traded.

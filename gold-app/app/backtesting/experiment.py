@@ -108,7 +108,10 @@ def _news(dec: pd.DataFrame, g: Granularity, blackout: NewsBlackout | None) -> p
         return dec
     close_t = dec.index + pd.Timedelta(seconds=g.seconds)
     blocked = np.array([blackout.active(t.to_pydatetime()) is not None for t in close_t])
+    signal = dec["decision"].isin([Decision.BUY.value, Decision.SELL.value]).to_numpy()
+    lost = list(dec.attrs.get("news_blocked_at", [])) + [str(t) for t in dec.index[blocked & signal]]
     dec.loc[blocked, ["decision", "entry"]] = [Decision.NO_TRADE.value, np.nan]
+    dec.attrs["news_blocked_at"] = lost         # reported separately: opportunities the news rule removed
     return dec
 
 
@@ -269,7 +272,9 @@ def run_combo(spec: StrategySpec, setup: Aggregated, cuts: Cuts, limits: RiskLim
     run_df, run_g, hold = df, g, spec.params
     if entry_m5 is not None:
         run_df, run_g = entry_m5.candles, Granularity.M5
+        lost = list(dec.attrs.get("news_blocked_at", []))
         dec = _news(entry_on_m5(dec, g, run_df), Granularity.M5, blackout)
+        dec.attrs["news_blocked_at"] = lost + list(dec.attrs.get("news_blocked_at", []))
         hold = Hold(spec.params.max_hold_bars * (g.seconds // Granularity.M5.seconds))
     sealed = bool((cfg.get("holdout") or {}).get("sealed", True))
     fast = g.value in cfg["sensitive_timeframes"] or (entry_m5 is not None and "M5" in cfg["sensitive_timeframes"])
@@ -318,6 +323,13 @@ def run_combo(spec: StrategySpec, setup: Aggregated, cuts: Cuts, limits: RiskLim
                                            "different trades")
         res["uncertainty"] = {**uncertainty.bootstrap(r.trades["r"] if len(r.trades) else []),
                               **uncertainty.trade_order(r.trades["r"] if len(r.trades) else [])}
+    blocked_at = pd.DatetimeIndex(pd.to_datetime(list(dec.attrs.get("news_blocked_at", [])), utc=True))
+    e_start, e_end = periods.get(evaluated, (cuts.validation, cuts.out_of_sample))
+    in_eval = (blocked_at >= pd.Timestamp(e_start)) if e_start is not None else np.ones(len(blocked_at), bool)
+    if e_end is not None:
+        in_eval = in_eval & (blocked_at < pd.Timestamp(e_end))
+    res["news_blocked_signals"] = {"all_periods": len(blocked_at), "evaluated_period": int(np.sum(in_eval)),
+                                   "note": "signals the news rule removed; counted separately, never traded"}
     ev_n = int(res[evaluated].get("trades") or 0)
     res["sample_size"] = sample_label(ev_n, cfg)
     if res["sample_size"] == "exploratory":
@@ -559,8 +571,8 @@ def run(m5: pd.DataFrame, limits: RiskLimits, instrument: Instrument, blackout: 
     reg = {"run_id": run_id, "created": now.isoformat(), "code_commit": commit, "dataset_hash": data_hash,
            "design_hash": d_hash,
            "provider_manifest": (manifest or {}).get("manifest_hash") or f"none ({source} | {dq.get('first_candle')}"
-           f" to {dq.get('last_candle')} | one price per bar, no bid/ask)", "news_data": "recurring windows from "
-           "config/news_blackouts.yaml" if blackout else "none", "periods": cuts.as_dict(),
+           f" to {dq.get('last_candle')} | one price per bar, no bid/ask)",
+           "news_data": blackout.version() if blackout else "none", "periods": cuts.as_dict(),
            "holdout": hold_state, "cost_scenarios": list(cfg["cost_scenarios"]), "seeds": {"bootstrap": 7,
            "trade_order": 11}, "variants_tried": variants,
            "labels": {k: labels.count(k) for k in evidence_gate.LABELS if labels.count(k)}}
@@ -573,7 +585,7 @@ def run(m5: pd.DataFrame, limits: RiskLimits, instrument: Instrument, blackout: 
         "same_for_all": {"starting_balance": balance, "risk_per_trade_usd": limits.risk_per_trade_usd,
                          "spread_usd": costs.spread_usd, "slippage_usd": costs.slippage_usd,
                          "commission_usd": costs.commission_usd, "financing_usd_per_day": costs.financing_usd_per_day,
-                         "news_blackout": "recurring windows" if blackout else "none",
+                         "news_blackout": (blackout.version()["statement"] if blackout else "none"),
                          "session_rule": cfg["session_rule"], "splits": cfg["splits"],
                          "data_provider": source},
         "data_quality": dq,

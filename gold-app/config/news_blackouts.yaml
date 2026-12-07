@@ -29,3 +29,11 @@ events: []
 #    time: "2027-01-27T19:00:00Z"
 #    minutes_before: 60
 #    minutes_after: 90
+
+# Back-tests also block stored calendar events (from the Context tab's calendar feed), but only from the moment the
+# app first received each one, so history never avoids an event nobody knew about yet. No past calendar is guessed.
+stored_events:
+  enabled: true
+  impacts: [high]
+  minutes_before: 30
+  minutes_after: 60
