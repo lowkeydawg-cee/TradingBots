@@ -17,3 +17,29 @@ How it avoids flattering results:
 
 The verdict rule is fixed in advance: at least 30 trades, profit after costs, and profit in both halves of the period
 (`PASSES`); otherwise `MIXED`, `LOSES` or `NOT ENOUGH TRADES`. It describes the past only.
+
+
+## Evidence gate, cost scenarios and the run registry (stage 1 of the scientific-testing plan)
+
+- **Cost scenarios** (`config/experiment.yaml` `cost_scenarios`): optimistic, central and stressed, plus a
+  before-costs run. M5, M10 and five-minute entries get stricter stress (3x spread and slippage, one-candle entry
+  delay). Spread widening (rollover 21-22 UTC x2.5, Asia x1.5, news windows x3) applies to central and stressed. Prices
+  are mid candles, so every executable price is an assumption, and reports say so.
+- **Ambiguous bars**: a trade whose stop and target were both inside one candle counts as a stop, and is flagged.
+  Each row reports the share of such trades.
+- **Uncertainty** (`uncertainty.py`): bootstrap 90% range of R per trade, trade-order Monte Carlo drawdown, and a
+  multiple-testing warning with a "family luck" estimate. These describe the past sample only.
+- **Evidence gate** (`evidence_gate.py`, `evidence_gate:` in the config) gives one label per row:
+  - REJECTED, INCONCLUSIVE, EXPLORATORY, FRAGILE, PRELIMINARY or PROVISIONAL LEADER.
+  - Less than 12 months of five-minute data, or under 95% coverage, is INCONCLUSIVE.
+  - No label means validated or production-ready.
+- **Holdout lock** (`registry.py`):
+  - The newest 25% of the data stays SEALED until `holdout: {sealed: false}`. The first unsealed run locks it to the
+    design hash.
+  - A later run with a different design is marked "reused after a design change" and cannot reach PROVISIONAL
+    LEADER.
+- **Registry**: `data/experiment/registry.jsonl`, append-only. It records the run id, code commit, dataset hash,
+  design hash, periods, cost scenarios, seeds, variants tried and labels. It is shown at `GET /api/experiment/registry`.
+- **Rejection waterfall**: for every standalone strategy/timeframe pair, every candle is counted by the first rule that
+  stopped it. Counts are grouped into DATA_UNAVAILABLE, DATA_STALE, DATA_DISAGREEMENT and NO_TRADE_NEWS / SESSION /
+  SETUP / RISK.

@@ -2,7 +2,11 @@
 
 - A decision is made on a candle's CLOSE and filled at the NEXT candle's open (never the signal candle's price).
 - Entry pays half the spread plus slippage; exits pay half the spread. Stops that are gapped through fill at the
-  open, not at the stop. If one candle touches both stop and target, the stop counts (the cautious choice).
+  open, not at the stop. If one candle touches both stop and target, the stop counts (the cautious choice) and the
+  trade is flagged `ambiguous` (OHLC bars cannot tell which level was reached first).
+- `spread_by_bar` (optional): a round-trip spread per candle in dollars (spread widening at rollover, Asia, news,
+  or a measured bid/ask spread). Without it the constant `Costs.spread_usd` applies. Mid prices plus a spread model
+  are an ASSUMPTION about executable prices, labelled as such in every report.
 - One position at a time, sized like the live risk engine: a fixed dollar risk at the stop, rounded down.
 - mode="strategy" uses the vectorized breakout rules (fast). mode="pipeline" runs the full SignalEngine (all
   agents and the reviewer) on a rolling window for every candle: slower, but exactly the live decision path.
@@ -53,7 +57,7 @@ class BacktestResult:
 
 
 TRADE_COLUMNS = ["signal_time", "entry_time", "exit_time", "side", "units", "entry", "exit", "stop", "target",
-                 "pnl", "r", "exit_reason", "bars", "mfe_r"]
+                 "pnl", "r", "exit_reason", "bars", "mfe_r", "ambiguous"]
 
 
 class HoldRule(Protocol):
@@ -90,7 +94,7 @@ def decisions_pipeline(df: pd.DataFrame, granularity: Granularity, p: BreakoutPa
 def run_backtest(df: pd.DataFrame, granularity: Granularity, limits: RiskLimits, instrument: Instrument,
                  p: HoldRule = BreakoutParams(), costs: Costs = Costs(), starting_balance: float = 10_000.0,
                  mode: Literal["strategy", "pipeline"] = "strategy",
-                 decisions: pd.DataFrame | None = None) -> BacktestResult:
+                 decisions: pd.DataFrame | None = None, spread_by_bar: np.ndarray | None = None) -> BacktestResult:
     if decisions is None:
         if not isinstance(p, BreakoutParams):
             raise TypeError("pass `decisions` for strategies other than the breakout")
@@ -100,7 +104,10 @@ def run_backtest(df: pd.DataFrame, granularity: Granularity, limits: RiskLimits,
     dec = decisions["decision"].to_numpy()
     d_stop, d_target, d_atr = (decisions[k].to_numpy(dtype=float) for k in ("stop", "target", "atr"))
     idx = df.index
-    half = costs.spread_usd / 2
+    halves = (np.full(len(df), costs.spread_usd / 2) if spread_by_bar is None
+              else np.asarray(spread_by_bar, dtype=float) / 2)
+    if len(halves) != len(df):
+        raise ValueError("spread_by_bar must have one value per candle")
     step = 10 ** -instrument.units_precision
     trades: list[tuple] = []
     equity = np.full(len(df), starting_balance, dtype=float)
@@ -121,12 +128,14 @@ def run_backtest(df: pd.DataFrame, granularity: Granularity, limits: RiskLimits,
             s = pos["sign"]
             fav = (h[i] - pos["entry"]) if s > 0 else (pos["entry"] - lo[i])
             pos["mfe"] = max(pos["mfe"], fav / pos["dist"])
-            exit_price, reason = None, ""
+            exit_price, reason, amb = None, "", False
+            half = halves[i]
             gap_stop = (o[i] <= pos["stop"]) if s > 0 else (o[i] >= pos["stop"])
             if gap_stop:
                 exit_price, reason = o[i] - s * costs.slippage_usd, "STOP"
             elif (lo[i] <= pos["stop"]) if s > 0 else (h[i] >= pos["stop"]):
                 exit_price, reason = pos["stop"] - s * costs.slippage_usd, "STOP"
+                amb = bool((h[i] >= pos["target"]) if s > 0 else (lo[i] <= pos["target"]))
             elif (h[i] >= pos["target"]) if s > 0 else (lo[i] <= pos["target"]):
                 exit_price, reason = pos["target"], "TARGET"
             elif i - pos["i"] + 1 >= p.max_hold_bars:
@@ -142,13 +151,14 @@ def run_backtest(df: pd.DataFrame, granularity: Granularity, limits: RiskLimits,
                 trades.append((pos["signal_time"], idx[pos["i"]], idx[i], "BUY" if s > 0 else "SELL", pos["units"],
                                pos["entry"], exit_price, pos["stop"], pos["target"], pnl,
                                pnl / pos["risk"] if pos["risk"] else 0.0, reason, i - pos["i"] + 1,
-                               round(pos["mfe"], 3)))
+                               round(pos["mfe"], 3), amb))
                 pos = None
         # 2. enter on this candle's open if the previous candle closed with a signal
         if pos is None and i > 0 and i < len(df) - 1 and dec[i - 1] in (Decision.BUY.value, Decision.SELL.value):
             s = 1.0 if dec[i - 1] == Decision.BUY.value else -1.0
             day = idx[i].tz_convert(UTC).date()
             stop, target, a = d_stop[i - 1], d_target[i - 1], d_atr[i - 1]
+            half = halves[i]
             entry = o[i] + s * (half + costs.slippage_usd)
             dist = s * (entry - stop)
             ok = (math.isfinite(stop) and math.isfinite(target) and dist > 0 and s * (target - entry) > 0
@@ -175,7 +185,8 @@ def run_backtest(df: pd.DataFrame, granularity: Granularity, limits: RiskLimits,
                         _count(pnl, i)
                         trades.append((idx[i - 1], idx[i], idx[i], "BUY" if s > 0 else "SELL", units, entry,
                                        exit_price, stop, target, pnl, pnl / pos["risk"], "STOP", 1,
-                                       round(pos["mfe"], 3)))
+                                       round(pos["mfe"], 3),
+                                       bool((h[i] >= target) if s > 0 else (lo[i] <= target))))
                         pos = None
         mark = 0.0 if pos is None else pos["sign"] * (c[i] - pos["entry"]) * pos["units"]
         equity[i] = balance + mark

@@ -111,7 +111,13 @@ def test_identical_cost_assumptions(monkeypatch: pytest.MonkeyPatch) -> None:
     base = ex.costs_from(ex.load_config())
     normal = {c for _, c, _ in seen if c == base}
     assert normal == {base}
-    assert all(c in (base, base.scaled(2.0)) for _, c, _ in seen)
+    cfg = ex.load_config()
+    from app.backtesting import costs_model
+    allowed = {costs_model.costs_for(base, costs_model.scenario(cfg, n, f)) for n in cfg["cost_scenarios"]
+               for f in (True, False)} | {Costs(0.0, 0.0, 0.0, 0.0), base.scaled(2.0)}
+    assert all(c in allowed for _, c, _ in seen)          # only the declared scenarios, nothing ad hoc
+    slow = {g: {c for gg, c, _ in seen if gg == g} for g in ("M15", "M30", "H1")}
+    assert slow["M15"] == slow["M30"] == slow["H1"]       # identical cost scenarios for every slow timeframe
     assert {b for _, _, b in seen} == {10_000.0}
     assert {g for g, _, _ in seen} >= {"M5", "M10", "M15", "M30", "H1"}
 

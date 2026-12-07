@@ -15,6 +15,12 @@ timeframe bar only after the higher candle has CLOSED (smc.concepts.align_closed
 times known in advance. `lookahead_check` re-runs every combination on the five-minute data cut short and demands
 identical decisions.
 
+Evidence (stage 1 of the scientific-testing plan): every combination is run under three cost scenarios
+(optimistic / central / stressed; fast timeframes get stricter stress, including a one-candle entry delay) and
+before costs; trades touching stop and target in one candle are flagged; bootstrap and trade-order ranges are
+reported; one evidence gate (evidence_gate.py) labels every row; the holdout stays SEALED until the design is frozen
+(registry.py); every run is recorded with code, data and design hashes.
+
 Nothing here is a forecast or a promise of profit. A sample-size label is an evidence level, not proof.
 """
 
@@ -30,6 +36,7 @@ import numpy as np
 import pandas as pd
 import yaml
 
+from app.backtesting import costs_model, evidence_gate, registry, uncertainty
 from app.backtesting.aggregation import Aggregated, aggregate, base_missing_events
 from app.backtesting.anti_leakage import LeakageError, assert_fills_after_signals
 from app.backtesting.compare import measure
@@ -168,12 +175,13 @@ def _trim(r: BacktestResult, start: pd.Timestamp) -> BacktestResult:
 
 def _period(df: pd.DataFrame, dec: pd.DataFrame, g: Granularity, hold: Any, limits: RiskLimits,
             instrument: Instrument, costs: Costs, balance: float, start: pd.Timestamp | None,
-            end: pd.Timestamp | None) -> BacktestResult:
+            end: pd.Timestamp | None, spreads: np.ndarray | None = None, delay_bars: int = 0) -> BacktestResult:
     part = df if end is None else df[df.index < end]
-    d = dec.loc[part.index].copy()
+    d = costs_model.delay(dec.loc[part.index].copy(), delay_bars)
     if start is not None:
         d.loc[d.index < start, ["decision", "entry"]] = [Decision.NO_TRADE.value, np.nan]
-    r = run_backtest(part, g, limits, instrument, hold, costs, balance, decisions=d)
+    sp = None if spreads is None else spreads[:len(part)]
+    r = run_backtest(part, g, limits, instrument, hold, costs, balance, decisions=d, spread_by_bar=sp)
     return _trim(r, start) if start is not None else r
 
 
@@ -205,7 +213,39 @@ def _extra(r: BacktestResult, m: dict[str, Any], df: pd.DataFrame, g: Granularit
         if vol else None,
         "by_session_all": sess,
     })
+    m.update(_more(t, months))
     return m
+
+
+def _more(t: pd.DataFrame, months: dict[str, Any]) -> dict[str, Any]:
+    """The rest of the brief's metric list, in R (1R = planned initial risk)."""
+    r = t["r"].astype(float)
+    n = len(r)
+    down = r[r < 0]
+    sd = float(r.std(ddof=1)) if n > 1 else 0.0
+    dd = float(np.sqrt((np.minimum(r, 0) ** 2).mean())) if n else 0.0
+    span_days = max((pd.to_datetime(t["exit_time"]).max() - pd.to_datetime(t["entry_time"]).min()).total_seconds()
+                    / 86400, 1.0)
+    pos = r[r > 0].sort_values(ascending=False)
+    month_pnl = [float(v["pnl"]) for v in months.values()]
+    up_months = sum(x for x in month_pnl if x > 0)
+    sides = {}
+    for side, grp in t.groupby("side"):
+        sides[str(side)] = {"trades": len(grp), "expectancy_r": round(float(grp["r"].mean()), 3),
+                            "pnl": round(float(grp["pnl"].sum()), 2)}
+    return {
+        "median_r": round(float(r.median()), 3),
+        "downside_deviation_r": round(dd, 3),
+        "sharpe_like_per_trade": round(float(r.mean()) / sd, 3) if sd > 0 else None,
+        "sortino_like_per_trade": round(float(r.mean()) / dd, 3) if dd > 0 else None,
+        "ratio_assumptions": "per trade, in R, no annualisation and no risk-free rate",
+        "turnover_trades_per_month": round(n / (span_days / 30.4375), 2),
+        "losing_trades": int(len(down)),
+        "ambiguous_bar_share": round(float(t["ambiguous"].astype(bool).mean()), 3) if "ambiguous" in t else None,
+        "top2_share": round(float(pos.head(2).sum() / pos.sum()), 3) if len(pos) and pos.sum() > 0 else None,
+        "best_month_share": round(max(month_pnl) / up_months, 3) if up_months > 0 else None,
+        "by_side": sides,
+    }
 
 
 def run_combo(spec: StrategySpec, setup: Aggregated, cuts: Cuts, limits: RiskLimits, instrument: Instrument,
@@ -230,25 +270,71 @@ def run_combo(spec: StrategySpec, setup: Aggregated, cuts: Cuts, limits: RiskLim
         run_df, run_g = entry_m5.candles, Granularity.M5
         dec = _news(entry_on_m5(dec, g, run_df), Granularity.M5, blackout)
         hold = Hold(spec.params.max_hold_bars * (g.seconds // Granularity.M5.seconds))
-    periods = {"training": (None, cuts.validation), "validation": (cuts.validation, cuts.out_of_sample),
-               "out_of_sample": (cuts.out_of_sample, None)}
+    sealed = bool((cfg.get("holdout") or {}).get("sealed", True))
+    fast = g.value in cfg["sensitive_timeframes"] or (entry_m5 is not None and "M5" in cfg["sensitive_timeframes"])
+    central = costs_model.scenario(cfg, "central", fast)
+    widen = cfg.get("spread_widening")
+
+    def setup_for(sc: dict[str, Any]) -> tuple[Costs, np.ndarray, int]:
+        cs = costs_model.costs_for(costs, sc)
+        sp = costs_model.spread_by_bar(pd.DatetimeIndex(run_df.index), cs.spread_usd,
+                                       widen if sc.get("widening") else None, blackout)
+        return cs, sp, int(sc.get("entry_delay_bars", 0))
+    c_costs, c_sp, c_delay = setup_for(central)
+    periods = {"training": (None, cuts.validation), "validation": (cuts.validation, cuts.out_of_sample)}
+    if not sealed:
+        periods["out_of_sample"] = (cuts.out_of_sample, None)
+    else:
+        res["out_of_sample"] = {"sealed": True, "trades": None,
+                                "note": "Locked holdout: not computed until the design is frozen and unsealed."}
+    evaluated = "validation" if sealed else "out_of_sample"
+    res["evaluated_on"] = evaluated
     for key, (start, end) in periods.items():
-        r = _period(run_df, dec, run_g, hold, limits, instrument, costs, balance, start, end)
-        if key == "out_of_sample":
-            assert_fills_after_signals(r.trades)
-            r2 = _period(run_df, dec, run_g, hold, limits, instrument, costs.scaled(2.0), balance, start, end)
-            res["out_of_sample_double_costs"] = {"trades": len(r2.trades), "expectancy_r": round(float(
-                r2.trades["r"].mean()), 3) if len(r2.trades) else None}
+        r = _period(run_df, dec, run_g, hold, limits, instrument, c_costs, balance, start, end, c_sp, c_delay)
         part = run_df if end is None else run_df[run_df.index < end]
         m = measure(r, part, run_g, balance, blackout) if len(r.equity) else {"trades": 0}
         res[key] = _extra(r, m, part, run_g, balance, cfg)
-    oos_n = int(res["out_of_sample"].get("trades") or 0)
-    res["sample_size"] = sample_label(oos_n, cfg)
+        if key != evaluated:
+            continue
+        assert_fills_after_signals(r.trades)
+        scen: dict[str, Any] = {"central": {"trades": len(r.trades), "expectancy_r": res[key].get("expectancy_r"),
+                                            "total_pnl": res[key].get("total_pnl"), **_sc_desc(central)}}
+        for name in [k for k in cfg["cost_scenarios"] if k != "central"]:
+            sc = costs_model.scenario(cfg, name, fast)
+            cs, sp, dl = setup_for(sc)
+            rs = _period(run_df, dec, run_g, hold, limits, instrument, cs, balance, start, end, sp, dl)
+            scen[name] = {**_brief(rs), **_sc_desc(sc)}
+        r0 = _period(run_df, dec, run_g, hold, limits, instrument, Costs(0.0, 0.0, 0.0, 0.0), balance, start, end)
+        scen["before_costs"] = {**_brief(r0), "spread_mult": 0, "slippage_mult": 0, "entry_delay_bars": 0}
+        res["scenarios"] = scen
+        if key == "out_of_sample":
+            r2 = _period(run_df, dec, run_g, hold, limits, instrument, c_costs.scaled(2.0), balance, start, end,
+                         c_sp * 2.0, c_delay)
+            res["out_of_sample_double_costs"] = _brief(r2)
+        nb, na = scen["before_costs"].get("total_pnl") or 0.0, res[key].get("total_pnl") or 0.0
+        res[key]["cost_per_trade_usd"] = round((nb - na) / len(r.trades), 2) if len(r.trades) else None
+        res[key]["cost_per_trade_note"] = ("approximate: before-cost and after-cost runs can take slightly "
+                                           "different trades")
+        res["uncertainty"] = {**uncertainty.bootstrap(r.trades["r"] if len(r.trades) else []),
+                              **uncertainty.trade_order(r.trades["r"] if len(r.trades) else [])}
+    ev_n = int(res[evaluated].get("trades") or 0)
+    res["sample_size"] = sample_label(ev_n, cfg)
     if res["sample_size"] == "exploratory":
-        res["warnings"].append(f"insufficient sample: {oos_n} out-of-sample trades (exploratory; under 30)")
-    if g.value in cfg["sensitive_timeframes"] or (entry_m5 is not None and "M5" in cfg["sensitive_timeframes"]):
+        res["warnings"].append(f"insufficient sample: {ev_n} evaluated trades on the {evaluated.replace('_', '-')} "
+                               "period (exploratory; under 30)")
+    if fast:
         res["warnings"].append(cfg["sensitive_warning"])
     return res
+
+
+def _brief(r: BacktestResult) -> dict[str, Any]:
+    t = r.trades
+    return {"trades": len(t), "expectancy_r": round(float(t["r"].mean()), 3) if len(t) else None,
+            "total_pnl": round(float(t["pnl"].sum()), 2) if len(t) else 0.0}
+
+
+def _sc_desc(sc: dict[str, Any]) -> dict[str, Any]:
+    return {k: sc.get(k) for k in ("spread_mult", "slippage_mult", "entry_delay_bars", "widening")}
 
 
 # --- data quality per combination ---------------------------------------------------------------------------------
@@ -262,11 +348,60 @@ def data_events(m5: pd.DataFrame, aggs: dict[Granularity, Aggregated]) -> dict[s
         if hours >= 0.5:                    # the M5 stale threshold in config/data_quality.yaml
             stale.append({"after": str(a), "before": str(b), "open_hours": round(hours, 2)})
     expected = len(m5) + len(missing)
+    months = round((idx[-1] - idx[0]).total_seconds() / 86400 / 30.4375, 1) if len(idx) > 1 else 0.0
+    miss_t = pd.DatetimeIndex(pd.to_datetime(missing)) if missing else pd.DatetimeIndex([], tz="UTC")
+    have_m = pd.Series(1, index=idx.strftime("%Y-%m")).groupby(level=0).sum()
+    miss_m = (pd.Series(1, index=miss_t.strftime("%Y-%m")).groupby(level=0).sum() if len(miss_t)
+              else pd.Series(dtype=int))
+    by_month = {k: round(float(have_m.get(k, 0)) / float(have_m.get(k, 0) + miss_m.get(k, 0)), 4)
+                for k in sorted(set(have_m.index) | set(miss_m.index))}
+    sess_have = pd.Series([session_of(t) for t in idx]).value_counts()
+    sess_miss = pd.Series([session_of(t) for t in miss_t]).value_counts() if len(miss_t) else pd.Series(dtype=int)
+    by_session = {str(k): round(float(sess_have.get(k, 0)) / float(sess_have.get(k, 0) + sess_miss.get(k, 0)), 4)
+                  for k in sorted(set(sess_have.index) | set(sess_miss.index))}
     return {"m5_candles": len(m5), "missing_m5_candles": len(missing),
             "missing_share": round(len(missing) / expected, 4) if expected else None,
+            "coverage": round(len(m5) / expected, 4) if expected else None,
+            "calendar_months": months, "first_candle": str(idx[0]) if len(idx) else None,
+            "last_candle": str(idx[-1]) if len(idx) else None,
+            "coverage_by_month": by_month, "coverage_by_session": by_session,
             "stale_events": len(stale), "stale_examples": stale[:10],
             "incomplete_buckets_dropped": {g.value: a.incomplete_dropped for g, a in aggs.items()},
             "note": "Missing or stale data is a data problem, never counted as a NO_TRADE decision."}
+
+
+# --- rejection waterfall ------------------------------------------------------------------------------------------
+CATEGORY = {"missing_data": "DATA_UNAVAILABLE", "insufficient_history": "DATA_UNAVAILABLE",
+            "provider_error": "DATA_UNAVAILABLE", "stale_data": "DATA_STALE",
+            "source_disagreement": "DATA_DISAGREEMENT", "news_blackout": "NO_TRADE_NEWS",
+            "session_filter": "NO_TRADE_SESSION", "risk_limit": "NO_TRADE_RISK", "duplicate_signal": "NO_TRADE_RISK",
+            "system_paused": "SYSTEM_PAUSED", "unknown_error": "UNKNOWN"}
+WATERFALL_ORDER = ("DATA_UNAVAILABLE", "DATA_STALE", "DATA_DISAGREEMENT", "NO_TRADE_NEWS", "NO_TRADE_SESSION",
+                   "NO_TRADE_SETUP", "NO_TRADE_RISK", "SYSTEM_PAUSED", "UNKNOWN")
+
+
+def waterfall(spec: StrategySpec, df: pd.DataFrame, g: Granularity, limits: RiskLimits, instrument: Instrument,
+              costs: Costs, blackout: NewsBlackout | None, balance: float) -> dict[str, Any]:
+    """Every candle of one standalone strategy/timeframe pair, by the FIRST rule that stopped it, grouped into the
+    decision categories (data problems are never counted as an ordinary no-trade)."""
+    from app.backtesting import attribution
+    rep_ = attribution.report_one(spec, df, g, limits, instrument, costs, blackout, balance, bias=(df, g))
+    if rep_.get("error"):
+        return {"strategy": spec.id, "timeframe": g.value, "error": rep_["error"]}
+    cats = {k: 0 for k in WATERFALL_ORDER}
+    for code, v in (rep_.get("first_reason_all_candles") or {}).items():
+        cats[CATEGORY.get(code, "NO_TRADE_SETUP")] += int(v["count"])
+    steps, left = [], int(rep_["candles_evaluated"])
+    for k in WATERFALL_ORDER:
+        if cats[k]:
+            left -= cats[k]
+            steps.append({"stopped_by": k, "candles": cats[k], "remaining": left})
+    top = sorted(((k, v["count"]) for k, v in (rep_.get("first_reason_candidates") or {}).items() if v["count"]),
+                 key=lambda x: -x[1])[:8]
+    return {"strategy": spec.id, "version": spec.version, "timeframe": g.value,
+            "candles": rep_["candles_evaluated"], "candidate_setups": rep_["candidate_setups"],
+            "approved": rep_["approved"], "steps": steps, "categories": cats,
+            "first_reason_candidates": dict(top)}
 
 
 # --- look-ahead -------------------------------------------------------------------------------------------------
@@ -310,7 +445,7 @@ def rank_key(r: dict[str, Any], dq: dict[str, Any], cfg: dict[str, Any]) -> tupl
     """The brief's order: 1 positive OOS expectancy, 2 controlled drawdown, 3 profit factor after costs,
     4 stable months, 5 stable volatility regimes, 6 sample size, 7 data quality. Win rate and trade count are not
     used (expectancy only breaks exact ties)."""
-    o, rk = r.get("out_of_sample") or {}, cfg["ranking"]
+    o, rk = r.get(r.get("evaluated_on") or "out_of_sample") or {}, cfg["ranking"]
     e = o.get("expectancy_r")
     dd = o.get("max_drawdown_pct")
     miss = dq.get("missing_share")
@@ -331,8 +466,17 @@ def rank(results: list[dict[str, Any]], dq: dict[str, Any], cfg: dict[str, Any])
     ordered = sorted(results, key=lambda r: rank_key(r, dq, cfg), reverse=True)
     rows = []
     for i, r in enumerate(ordered, 1):
-        o = r.get("out_of_sample") or {}
+        o = r.get(r.get("evaluated_on") or "out_of_sample") or {}
+        ev = r.get("evidence") or {}
+        sc = r.get("scenarios") or {}
         rows.append({"rank": i, "strategy": r["strategy"], "combination": r["combination"],
+                     "evaluated_on": r.get("evaluated_on"), "label": ev.get("label"),
+                     "label_reasons": ev.get("reasons", [])[:4],
+                     "stressed_expectancy_r": (sc.get("stressed") or {}).get("expectancy_r"),
+                     "before_costs_expectancy_r": (sc.get("before_costs") or {}).get("expectancy_r"),
+                     "expectancy_range_r": (r.get("uncertainty") or {}).get("expectancy_range_r"),
+                     "family_luck": r.get("family_luck"),
+                     "ambiguous_bar_share": o.get("ambiguous_bar_share"),
                      "oos_trades": o.get("trades", 0), "oos_expectancy_r": o.get("expectancy_r"),
                      "oos_max_drawdown_pct": o.get("max_drawdown_pct"), "oos_profit_factor": o.get("profit_factor"),
                      "profitable_months_pct": o.get("profitable_months_pct"),
@@ -343,11 +487,32 @@ def rank(results: list[dict[str, Any]], dq: dict[str, Any], cfg: dict[str, Any])
 
 
 # --- the whole experiment -----------------------------------------------------------------------------------------
+def raw_checks(m5: pd.DataFrame) -> dict[str, int]:
+    """Problems in the five-minute data as delivered, before any cleaning."""
+    idx = pd.DatetimeIndex(m5.index)
+    o, h, lo, c = (m5[k].to_numpy(dtype=float) for k in ("open", "high", "low", "close"))
+    bad = (h < np.maximum(o, c)) | (lo > np.minimum(o, c)) | (h < lo) | ~np.isfinite(o + h + lo + c)
+    return {"duplicate_bars": int(idx.duplicated().sum()),
+            "out_of_order_bars": int((np.diff(idx.asi8) < 0).sum()) if len(idx) > 1 else 0,
+            "invalid_ohlc_bars": int(bad.sum())}
+
+
+def design(cfg: dict[str, Any], specs: list[StrategySpec]) -> dict[str, Any]:
+    keys = ("timeframes", "top_down", "costs", "cost_scenarios", "spread_widening", "splits", "evidence_gate",
+            "starting_balance")
+    return {"strategies": [{"id": s.id, "version": s.version,
+                            "params": s.params.model_dump() if hasattr(s.params, "model_dump") else str(s.params)}
+                           for s in specs], **{k: cfg.get(k) for k in keys}}
+
+
 def run(m5: pd.DataFrame, limits: RiskLimits, instrument: Instrument, blackout: NewsBlackout | None,
         source: str, now: datetime | None = None, cfg: dict[str, Any] | None = None,
-        check_lookahead: bool = True) -> dict[str, Any]:
+        check_lookahead: bool = True, folder: Path | None = None) -> dict[str, Any]:
     cfg = cfg or load_config()
     now = now or datetime.now(UTC)
+    raw = raw_checks(m5)
+    if not m5.index.is_monotonic_increasing or raw["duplicate_bars"]:
+        m5 = m5[~m5.index.duplicated(keep="last")].sort_index()
     costs, balance = costs_from(cfg), float(cfg["starting_balance"])
     tfs = [Granularity(x) for x in cfg["timeframes"]]
     aggs = {g: aggregate(m5, g, now) for g in tfs}
@@ -356,7 +521,11 @@ def run(m5: pd.DataFrame, limits: RiskLimits, instrument: Instrument, blackout: 
         raise ValueError(f"only {len(base)} closed five-minute candles: not enough to run the experiment")
     cuts = cuts_for(base, cfg)
     specs = [catalog.get(x) for x in cfg["strategies"]]
-    dq = data_events(base, aggs)
+    dq = {**data_events(base, aggs), **raw}
+    dsg = design(cfg, specs)
+    d_hash, data_hash = registry.design_hash(dsg), registry.dataset_hash(base)
+    sealed = bool((cfg.get("holdout") or {}).get("sealed", True))
+    hold_state = "sealed" if sealed else registry.holdout_status(d_hash, str(cuts.out_of_sample), folder)
     standalone, top = [], []
     for spec in specs:
         for g in tfs:
@@ -375,7 +544,27 @@ def run(m5: pd.DataFrame, limits: RiskLimits, instrument: Instrument, blackout: 
     for r in standalone + top:
         if str(r.get("lookahead_check", "")).startswith("FAILED"):
             raise LeakageError(f"{r['strategy']} {r['combination']}: look-ahead check {r['lookahead_check']}")
+    falls = [waterfall(spec, aggs[g].candles, g, limits, instrument, costs, blackout, balance)
+             for spec in specs for g in tfs if len(aggs[g].candles) >= 50] if cfg.get("waterfall", True) else []
+    variants = len(standalone) + len(top)
+    for r in standalone + top:
+        r["holdout_status"] = hold_state
+        r["family_luck"] = uncertainty.family_luck((r.get("uncertainty") or {}).get("share_not_positive"), variants)
+        r["evidence"] = evidence_gate.label(r, dq, cfg["evidence_gate"])
+    labels = [r["evidence"]["label"] for r in standalone + top]
+    commit = registry.code_commit()
+    run_id = f"exp-{now.strftime('%Y%m%dT%H%M%S')}-{d_hash[:6]}{data_hash[:6]}"
+    reg = {"run_id": run_id, "created": now.isoformat(), "code_commit": commit, "dataset_hash": data_hash,
+           "design_hash": d_hash, "provider_manifest": f"{source} | {dq.get('first_candle')} to "
+           f"{dq.get('last_candle')} | mid candles, no bid/ask", "news_data": "recurring windows from "
+           "config/news_blackouts.yaml" if blackout else "none", "periods": cuts.as_dict(),
+           "holdout": hold_state, "cost_scenarios": list(cfg["cost_scenarios"]), "seeds": {"bootstrap": 7,
+           "trade_order": 11}, "variants_tried": variants,
+           "labels": {k: labels.count(k) for k in evidence_gate.LABELS if labels.count(k)}}
     return {
+        "run_id": run_id, "registry": reg, "design": dsg,
+        "multiple_testing": uncertainty.multiple_testing(variants),
+        "cost_assumption": costs_model.ASSUMPTION,
         "created": now.isoformat(), "source": source, "instrument": instrument.name if hasattr(
             instrument, "name") else "XAU/USD", "base_timeframe": "M5", "periods": cuts.as_dict(),
         "same_for_all": {"starting_balance": balance, "risk_per_trade_usd": limits.risk_per_trade_usd,
@@ -385,10 +574,14 @@ def run(m5: pd.DataFrame, limits: RiskLimits, instrument: Instrument, blackout: 
                          "session_rule": cfg["session_rule"], "splits": cfg["splits"],
                          "data_provider": source},
         "data_quality": dq,
+        "waterfall": falls,
         "timeframes": {g.value: aggs[g].summary() for g in tfs},
         "standalone": {"results": standalone, "ranking": rank(standalone, dq, cfg)},
         "top_down": {"results": top, "ranking": rank(top, dq, cfg)},
-        "warnings": [cfg["sensitive_warning"],
+        "warnings": [cfg["sensitive_warning"], costs_model.ASSUMPTION,
+                     uncertainty.multiple_testing(variants)["warning"],
+                     *(["The holdout is SEALED: rows are judged on the validation period and cannot become "
+                        "PROVISIONAL LEADER until the design is frozen and the holdout unsealed."] if sealed else []),
                      "Sample-size labels are evidence levels only; none of them proves future profitability.",
                      "No winner is chosen from in-sample (training) results; rankings use out-of-sample only."],
         "note": "Past data only. Paper entries stay disabled until this evaluation is complete and reviewed.",
@@ -398,6 +591,8 @@ def run(m5: pd.DataFrame, limits: RiskLimits, instrument: Instrument, blackout: 
 def save(report: dict[str, Any], folder: Path | None = None) -> Path:
     folder = folder or OUT_DIR
     folder.mkdir(parents=True, exist_ok=True)
+    if report.get("registry"):
+        registry.record(report["registry"], folder)
     path = folder / f"experiment-{report['created'][:19].replace(':', '')}.json"
     text = json.dumps(report, indent=1, default=str)
     path.write_text(text)
