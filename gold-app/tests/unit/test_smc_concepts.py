@@ -354,3 +354,16 @@ def test_intraday_archive_runs_every_six_hours_and_survives_a_failing_timeframe(
     market_worker.archive(c, now=1_000_000.0 + 7 * 3600, stamp=stamp)  # type: ignore[arg-type]
     assert calls.count("M15") == 2
     assert G.M5.seconds == 300
+
+
+def test_yahoo_still_forming_quote_row_is_never_a_candle() -> None:
+    from app.market_data.yahoo_adapter import parse_chart
+    ts = [pd.Timestamp(x, tz="UTC").value // 10**9 for x in ("2026-12-07 02:00", "2026-12-07 03:00",
+                                                            "2026-12-07 04:34:07")]
+    payload = {"chart": {"result": [{"timestamp": ts, "indicators": {"quote": [
+        {"open": [1, 2, 3], "high": [2, 3, 4], "low": [0.5, 1.5, 2.5], "close": [1.5, 2.5, 3.5],
+         "volume": [0, 0, 0]}]}}]}}
+    df = parse_chart(payload, G.H1, now=pd.Timestamp("2026-12-07 06:00", tz="UTC").to_pydatetime())
+    assert list(df.index.strftime("%H:%M")) == ["02:00", "03:00"]
+    m5 = parse_chart(payload, G.M5, now=pd.Timestamp("2026-12-07 06:00", tz="UTC").to_pydatetime())
+    assert "04:34" not in list(m5.index.strftime("%H:%M"))

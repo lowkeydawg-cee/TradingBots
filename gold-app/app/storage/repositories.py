@@ -20,6 +20,7 @@ from app.domain.models import (
     SafetyEventRow,
 )
 from app.domain.schemas import AgentOpinion, OrderRequest, OrderResult, PositionView, RiskDecision, TradeProposal
+from app.market_data.base import on_grid
 
 OHLCV = ["open", "high", "low", "close", "volume"]
 
@@ -56,7 +57,8 @@ class CandleRepository:
             return pd.DataFrame(columns=OHLCV, index=pd.DatetimeIndex([], tz="UTC"))
         idx = pd.DatetimeIndex([pd.Timestamp(r.time) for r in rows])
         idx = idx.tz_localize("UTC") if idx.tz is None else idx.tz_convert("UTC")
-        return pd.DataFrame([[r.open, r.high, r.low, r.close, r.volume] for r in rows], index=idx, columns=OHLCV)
+        df = pd.DataFrame([[r.open, r.high, r.low, r.close, r.volume] for r in rows], index=idx, columns=OHLCV)
+        return on_grid(df, granularity.seconds)        # ignores still-forming rows stored before they were filtered
 
     def latest_time(self, granularity: Granularity) -> datetime | None:
         t = self.s.scalar(select(func.max(CandleRow.time)).where(CandleRow.granularity == granularity.value))

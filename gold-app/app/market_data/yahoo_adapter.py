@@ -14,7 +14,7 @@ import pandas as pd
 from app.domain.enums import Granularity
 from app.domain.errors import DataQualityError
 from app.domain.schemas import Quote
-from app.market_data.base import OHLCV, MarketDataProvider, closed_only, http_retry, resample
+from app.market_data.base import OHLCV, MarketDataProvider, closed_only, http_retry, on_grid, resample
 
 URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
 # granularity -> (yahoo interval, history range, resample to)
@@ -36,6 +36,7 @@ def parse_chart(payload: dict, granularity: Granularity, now: datetime | None = 
     if granularity is Granularity.D:
         df.index = df.index.normalize()                       # daily candles at 00:00 UTC
     df = df[~df.index.duplicated(keep="last")].sort_index()
+    df = on_grid(df, 3600 if granularity is Granularity.H4 else granularity.seconds)
     if granularity is Granularity.H4:
         df = resample(df, Granularity.H4)
     return closed_only(df, granularity, now)

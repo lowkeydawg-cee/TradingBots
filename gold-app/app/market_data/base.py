@@ -32,6 +32,17 @@ http_retry = retry(retry=retry_if_exception(_retryable), stop=stop_after_attempt
                    wait=wait_exponential(multiplier=1, min=1, max=8), reraise=True)
 
 
+def on_grid(df: pd.DataFrame, seconds: int) -> pd.DataFrame:
+    """Drops rows whose time is not on the candle grid. Yahoo adds a still-forming row stamped with the latest quote
+    time (e.g. 04:34:07 for a 1-hour or 5-minute series). It is not a candle, so it never counts as closed. Daily
+    candles are left alone."""
+    if df.empty or seconds >= 86_400:
+        return df
+    epoch = pd.Timestamp(0, tz="UTC")
+    secs = ((pd.DatetimeIndex(df.index).tz_convert("UTC") - epoch) // pd.Timedelta(seconds=1)) % seconds
+    return df[(secs == 0)]
+
+
 def closed_only(df: pd.DataFrame, granularity: Granularity, now: datetime | None = None) -> pd.DataFrame:
     """Drops the candle that is still forming: a candle is closed once open time + its length has passed."""
     now = now or datetime.now(UTC)

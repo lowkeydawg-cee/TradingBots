@@ -204,6 +204,7 @@ def run_once(c: Container, now: datetime | None = None, cfg: dict[str, Any] | No
     snapshot.parent.mkdir(parents=True, exist_ok=True)
     snapshot.write_text(json.dumps(out, default=str))
     alerted.write_text(json.dumps(seen[-1000:]))
+    log.info("league_pass", strategies=len(rows), alerts=len(sent), ready=sum(r["status"] == "ready" for r in rows))
     return {"strategies": len(rows), "alerts": len(sent)}
 
 
