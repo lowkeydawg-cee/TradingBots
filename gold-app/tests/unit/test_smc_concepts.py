@@ -367,3 +367,45 @@ def test_yahoo_still_forming_quote_row_is_never_a_candle() -> None:
     assert list(df.index.strftime("%H:%M")) == ["02:00", "03:00"]
     m5 = parse_chart(payload, G.M5, now=pd.Timestamp("2026-12-07 06:00", tz="UTC").to_pydatetime())
     assert "04:34" not in list(m5.index.strftime("%H:%M"))
+
+
+def test_newest_hours_come_from_a_short_request_when_the_long_one_leaves_them_blank() -> None:
+    import httpx
+
+    from app.market_data.yahoo_adapter import YahooGold
+    hours = pd.date_range(pd.Timestamp.now(tz="UTC").floor("h") - pd.Timedelta(hours=9), periods=8, freq="1h")
+    ts = [t.value // 10**9 for t in hours]
+
+    def payload(blank_last: int) -> dict:
+        c = [3800.0 + i for i in range(8)]
+        q = {k: list(c) for k in ("open", "high", "low", "close")}
+        q["volume"] = [1.0] * 8
+        for k in q:
+            for i in range(8 - blank_last, 8):
+                q[k][i] = None
+        return {"chart": {"result": [{"timestamp": ts, "indicators": {"quote": [q]}}]}}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=payload(0 if req.url.params.get("range") == "5d" else 2))
+
+    y = YahooGold("GC=F", 0.35, client=httpx.Client(transport=httpx.MockTransport(handler)))
+    df = y.candles(G.H1, 500)
+    assert df.index[-1] == hours[-1] and len(df) == 8
+
+
+def test_a_failing_short_request_keeps_the_long_answer() -> None:
+    import httpx
+
+    from app.market_data.yahoo_adapter import YahooGold
+    hours = pd.date_range(pd.Timestamp.now(tz="UTC").floor("h") - pd.Timedelta(hours=6), periods=5, freq="1h")
+    body = {"chart": {"result": [{"timestamp": [t.value // 10**9 for t in hours], "indicators": {"quote": [
+        {k: [3800.0] * 5 for k in ("open", "high", "low", "close")} | {"volume": [0.0] * 5}]}}]}}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.params.get("range") == "5d":
+            return httpx.Response(500)
+        return httpx.Response(200, json=body)
+
+    y = YahooGold("GC=F", 0.35, client=httpx.Client(transport=httpx.MockTransport(handler)))
+    assert len(y.candles(G.H1, 500)) == 5
+    assert len(y.candles(G.H4, 500)) >= 1

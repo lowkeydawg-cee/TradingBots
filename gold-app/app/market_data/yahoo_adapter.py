@@ -61,8 +61,28 @@ class YahooGold(MarketDataProvider):
         return r.json()
 
     def candles(self, granularity: Granularity, count: int) -> pd.DataFrame:
+        return self._fetch(granularity).tail(count)
+
+    def _fetch(self, granularity: Granularity) -> pd.DataFrame:
         interval, rng = PLAN[granularity]
-        return parse_chart(self._get(interval, rng), granularity).tail(count)
+        if granularity is Granularity.H4:          # merge at the hourly level, then build 4-hour candles
+            hourly = self._with_recent(parse_chart(self._get(interval, rng), Granularity.H1), Granularity.H1,
+                                       interval)
+            return closed_only(resample(hourly, Granularity.H4), Granularity.H4)
+        return self._with_recent(parse_chart(self._get(interval, rng), granularity), granularity, interval)
+
+    def _with_recent(self, df: pd.DataFrame, granularity: Granularity, interval: str) -> pd.DataFrame:
+        """Yahoo's long intraday ranges leave the newest hours with empty prices (seen 2026-12-07: 03:00 and 04:00
+        blank in the 730-day answer at 05:25), so those candles would arrive hours late. A short 5-day request has
+        them; its candles replace the long answer's for the same times."""
+        if granularity is Granularity.D:
+            return df
+        try:
+            recent = parse_chart(self._get(interval, "5d"), granularity)
+        except Exception:  # the long answer still stands; freshness checks catch real staleness
+            return df
+        both = pd.concat([df, recent])
+        return both[~both.index.duplicated(keep="last")].sort_index()
 
     def full_history(self, granularity: Granularity) -> pd.DataFrame:
         """Everything Yahoo has: daily gold futures go back to about 2000 (hourly only about 2 years)."""
@@ -73,7 +93,7 @@ class YahooGold(MarketDataProvider):
             if gaps and gaps > 5:
                 raise DataQualityError(f"Yahoo sent {gaps:.0f}-day bars, not daily candles")
             return df
-        return parse_chart(self._get(interval, rng), granularity)
+        return self._fetch(granularity)
 
     def quote(self) -> tuple[Quote, bool]:
         meta = self._get("1m", "1d")["chart"]["result"][0]["meta"]
