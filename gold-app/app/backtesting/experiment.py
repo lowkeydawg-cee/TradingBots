@@ -507,7 +507,8 @@ def design(cfg: dict[str, Any], specs: list[StrategySpec]) -> dict[str, Any]:
 
 def run(m5: pd.DataFrame, limits: RiskLimits, instrument: Instrument, blackout: NewsBlackout | None,
         source: str, now: datetime | None = None, cfg: dict[str, Any] | None = None,
-        check_lookahead: bool = True, folder: Path | None = None) -> dict[str, Any]:
+        check_lookahead: bool = True, folder: Path | None = None,
+        manifest: dict[str, Any] | None = None) -> dict[str, Any]:
     cfg = cfg or load_config()
     now = now or datetime.now(UTC)
     raw = raw_checks(m5)
@@ -555,8 +556,9 @@ def run(m5: pd.DataFrame, limits: RiskLimits, instrument: Instrument, blackout: 
     commit = registry.code_commit()
     run_id = f"exp-{now.strftime('%Y%m%dT%H%M%S')}-{d_hash[:6]}{data_hash[:6]}"
     reg = {"run_id": run_id, "created": now.isoformat(), "code_commit": commit, "dataset_hash": data_hash,
-           "design_hash": d_hash, "provider_manifest": f"{source} | {dq.get('first_candle')} to "
-           f"{dq.get('last_candle')} | mid candles, no bid/ask", "news_data": "recurring windows from "
+           "design_hash": d_hash,
+           "provider_manifest": (manifest or {}).get("manifest_hash") or f"none ({source} | {dq.get('first_candle')}"
+           f" to {dq.get('last_candle')} | one price per bar, no bid/ask)", "news_data": "recurring windows from "
            "config/news_blackouts.yaml" if blackout else "none", "periods": cuts.as_dict(),
            "holdout": hold_state, "cost_scenarios": list(cfg["cost_scenarios"]), "seeds": {"bootstrap": 7,
            "trade_order": 11}, "variants_tried": variants,
@@ -606,13 +608,15 @@ def latest(folder: Path | None = None) -> dict[str, Any] | None:
 
 
 # --- the dataset -----------------------------------------------------------------------------------------------------
-def dataset(c: Any, source: str = "both") -> tuple[pd.DataFrame, str]:
-    """Five-minute candles from ONE provider: the app's own market data source. `both` = what it serves now
-    (Yahoo: about 60 days) plus the five-minute archive the worker stored from that same provider; `stored` = the
-    archive only. Candles stored from any other provider are never mixed in."""
+def dataset(c: Any, source: str = "both", provider: str | None = None) -> tuple[pd.DataFrame, str]:
+    """Five-minute candles from ONE provider: the app's own market data source (or `provider`, e.g. an imported
+    Deriv history). `both` = what the provider serves now plus the five-minute archive stored from that same
+    provider; `stored` = the archive only. Candles stored from any other provider are never mixed in."""
     from app.storage.database import session_scope
     from app.storage.repositories import CandleRepository
-    name = c.provider.name
+    name = provider or c.provider.name
+    if name != c.provider.name:
+        source = "stored"                       # only the app's own provider can be downloaded live here
     with session_scope(c.sessions) as s:
         stored = CandleRepository(s).load(Granularity.M5, limit=500_000, source=name)
     if source == "stored":

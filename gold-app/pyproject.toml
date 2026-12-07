@@ -19,6 +19,7 @@ dependencies = [
     "jinja2>=3.1",
     "pyyaml>=6.0",
     "defusedxml>=0.7",                # safe parsing of news RSS/Atom feeds
+    "websockets>=12",                 # Deriv price service (market data only)
 ]
 
 [project.optional-dependencies]

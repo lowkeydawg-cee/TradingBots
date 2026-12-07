@@ -47,6 +47,10 @@ class Container:
 def build_provider(s: Settings, instrument: Instrument) -> MarketDataProvider:
     if s.market_data_source == "csv":
         return CsvProvider(s.market_data_csv, instrument.assumed_spread_usd, s.granularity)
+    if s.market_data_source == "deriv":
+        from app.market_data.deriv_adapter import DerivGold
+
+        return DerivGold(s.deriv_app_id)
     if s.market_data_source == "oanda":
         from app.market_data.oanda_adapter import OandaPracticeData
 

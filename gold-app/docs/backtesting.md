@@ -43,3 +43,15 @@ The verdict rule is fixed in advance: at least 30 trades, profit after costs, an
 - **Rejection waterfall**: for every standalone strategy/timeframe pair, every candle is counted by the first rule that
   stopped it. Counts are grouped into DATA_UNAVAILABLE, DATA_STALE, DATA_DISAGREEMENT and NO_TRADE_NEWS / SESSION /
   SETUP / RISK.
+
+## Long history from Deriv (stage 2) and Deriv as the primary price source (stage 3)
+
+- `python scripts/import_history.py --months 24` imports M5 gold candles from Deriv's public price service. It uses
+  market data only: no login, no account and no orders. Candles are stored under provider `deriv`, and a provenance
+  manifest is written to `data/manifests/`. The manifest records timezone, timestamp convention, bid/ask availability
+  (none for history), missing intervals, duplicates, invalid bars, coverage, content hash, terms and limitations.
+- `python scripts/timeframe_experiment.py --provider deriv` runs the experiment on that archive only. Providers are
+  never mixed. The registry records the manifest hash.
+- `MARKET_DATA_SOURCE=deriv` makes Deriv the app's own price source: a live two-sided quote (bid and ask) with the
+  source timestamp. Deriv's tick stream is a sampled feed, not every market trade, and its candles are built from one
+  quote price per tick. Both limitations are written into every manifest.
