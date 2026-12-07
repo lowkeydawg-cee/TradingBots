@@ -139,10 +139,12 @@ def experiment_run(source: str = Query("both", pattern="^(both|stored)$"),
     if not _heavy.acquire(blocking=False):
         raise HTTPException(409, "a test is already running")
     try:
+        from app.context.point_in_time import backtest_blackout
         from app.market_data import manifest
         m5, label = experiment.dataset(c, source, provider)
         try:
-            rep = experiment.run(m5, c.limits, c.instrument, c.blackout, label, check_lookahead=lookahead,
+            news = backtest_blackout(c.sessions, c.settings.news_blackouts_config)
+            rep = experiment.run(m5, c.limits, c.instrument, news, label, check_lookahead=lookahead,
                                  manifest=manifest.latest(provider or c.provider.name))
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc

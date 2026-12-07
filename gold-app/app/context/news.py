@@ -33,6 +33,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.context import point_in_time
 from app.domain.models import NewsItemRow
 from app.logging_config import get_logger
 from app.settings import ROOT
@@ -332,5 +333,7 @@ def latest(sessions: sessionmaker[Session], kind: str | None = None, n: int = 50
             for k in ("published_at", "received_at"):
                 d[k] = d[k].isoformat() if d[k] else None
             d["classification"] = "verified" if r.verified else "unverified"
+            if r.kind == "event":
+                d["first_known"] = point_in_time.first_known({**d, "received_at": r.received_at})
             out.append(d)
         return out
