@@ -1,0 +1,16 @@
+# The strategy referee (app/backtesting/referee.py). Deterministic: the same report always gives the same verdict.
+# Only OUT-OF-SAMPLE numbers (and the walk-forward windows, which are also unseen) are judged; training and
+# validation numbers are shown but can never make a strategy pass. Claude may explain a verdict, never change it.
+reject_if:
+  min_trades: 30                    # too few trades: "not enough evidence" is a rejection, not a pass
+  min_expectancy_r: 0.0             # average R per trade after costs must be above this
+  max_drawdown_pct: 0.20            # catastrophic drawdown
+  worst_trade_r: -2.0               # a single loss worse than this many R
+  max_losing_streak: 10
+  double_costs_min_expectancy_r: 0.0   # must still be positive with spread and slippage doubled
+  min_profitable_month_share: 0.45  # stability across months (months with trades)
+  min_months_with_trades: 4
+  min_profitable_fold_share: 0.5    # walk-forward windows that made money
+  min_profitable_vol_regimes: 2     # of low / normal / high volatility (regimes with 3+ trades)
+warn_if:
+  max_data_gap_share: 0.25          # more than this share of trades right after missing data: results lean on bad data

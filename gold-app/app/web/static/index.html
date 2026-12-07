@@ -25,6 +25,7 @@
   <button class="tab on" data-tab="market" role="tab">Market</button>
   <button class="tab" data-tab="journal" role="tab">Journal</button>
   <button class="tab" data-tab="tests" role="tab">Tests</button>
+  <button class="tab" data-tab="signals" role="tab">Signals</button>
   <button class="tab" data-tab="evidence" role="tab">Evidence</button>
   <button class="tab" data-tab="safety" role="tab">Safety</button>
 </nav>
@@ -143,6 +144,44 @@
     <div class="panel">
       <h2>Earlier tests</h2>
       <div id="btHistory"></div>
+    </div>
+  </section>
+
+  <!-- SIGNALS: measurement and reliability -->
+  <section class="pane" id="pane-signals">
+    <div class="grid2">
+      <div class="panel">
+        <h2>Data quality</h2>
+        <div id="dq"></div>
+      </div>
+      <div class="panel">
+        <h2>Worker and last decision</h2>
+        <div id="wk"></div>
+      </div>
+    </div>
+    <div class="panel">
+      <h2>Why no trades?</h2>
+      <p class="muted">For every past candle, the first rule each strategy version failed. Data problems are counted
+        apart from "no setup". A candidate setup is a candle where the strategy's starting event happened.</p>
+      <div class="panel-head">
+        <div class="seg" id="attrTf"></div>
+        <div class="row">
+          <button class="btn" id="btnMeasure" title="Rejection report, strict/balanced/benchmark comparison and referee on the same candles">Run measurement</button>
+          <a class="btn" id="attrCsv" href="#">CSV</a>
+          <a class="btn" href="/api/attribution" target="_blank" rel="noopener">JSON</a>
+        </div>
+      </div>
+      <div id="attr"></div>
+    </div>
+    <div class="panel">
+      <h2>Referee</h2>
+      <p class="muted">Fixed rules (config/referee.yaml) applied to unseen data only. Claude may explain a verdict but
+        cannot change it. A pass is a candidate; switching strategies is your decision.</p>
+      <div id="ref"></div>
+    </div>
+    <div class="panel">
+      <h2>Decision states</h2>
+      <div id="states"></div>
     </div>
   </section>
 

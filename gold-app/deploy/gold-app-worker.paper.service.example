@@ -1,0 +1,30 @@
+# Example systemd USER service for the gold app worker, PAPER (demo) mode only.
+# The laptop's real unit is written by pairs-bot/linux/setup.sh; this file documents the settings that matter.
+#
+#   cp deploy/gold-app-worker.paper.service.example ~/.config/systemd/user/gold-app-worker.service
+#   systemctl --user daemon-reload && systemctl --user enable --now gold-app-worker
+#   loginctl enable-linger $USER        # keep it running when nobody is logged in
+#
+# Demo orders additionally need TRADING_MODE=paper, DEMO_TRADING=true and TRADING_ENABLED=true in .env, AND a second
+# agreeing price source (SECONDARY_MARKET_DATA_SOURCE). Without one: "Single-source mode: research only. Paper
+# execution disabled." TRADING_MODE=live is refused at startup: this app has no live-trading path.
+
+[Unit]
+Description=Gold app worker (paper/demo only, restart-safe)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=%h/TradingBots/gold-app
+ExecStart=%h/TradingBots/gold-app/.venv/bin/python scripts/run_paper_worker.py
+# Demo-only guard: refuses to start unless TRADING_MODE in .env is research or paper (or unset = research).
+Environment=PYTHONUNBUFFERED=1
+ExecStartPre=/usr/bin/env bash -c 'grep -qiE "^TRADING_MODE=(research|paper)$" .env || ! grep -qi "^TRADING_MODE=" .env'
+Restart=always
+RestartSec=30
+# SIGTERM lets the current pass finish and records status STOPPED; the next start resumes from the last candle.
+KillSignal=SIGTERM
+TimeoutStopSec=180
+
+[Install]
+WantedBy=default.target

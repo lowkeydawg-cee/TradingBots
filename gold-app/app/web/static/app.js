@@ -53,6 +53,7 @@ $$(".tab").forEach((b) => b.addEventListener("click", () => {
   if (b.dataset.tab === "journal") loadJournal();
   if (b.dataset.tab === "tests") loadTestHistory();
   if (b.dataset.tab === "market") drawChart();
+  if (b.dataset.tab === "signals") loadSignals();
 }));
 
 /* ---------- Overview ---------- */
@@ -75,6 +76,7 @@ function renderChips(o) {
     `<span class="chip">${esc(TF_NAMES[s.granularity] || s.granularity)} candles</span>`,
     `<span class="chip ${s.phone_alerts ? "good" : "warn"}">Phone alerts ${s.phone_alerts ? "on" : "off"}</span>`,
     `<span class="chip">Prices: ${esc(s.market_data_source)}</span>`,
+    state.dq ? `<span class="chip ${state.dq.status === "OK" || state.dq.status === "MARKET_CLOSED" ? (state.dq.single_source ? "warn" : "good") : "bad"}" title="${esc(state.dq.message)}">Data ${esc(human(state.dq.status))}${state.dq.single_source ? " · single source" : ""}</span>` : "",
     `<span class="chip" title="refreshes every 30 seconds">Updated ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>`,
   ].join("");
 }
@@ -85,12 +87,13 @@ function workerChip(seen, now) {
     : `<span class="chip bad" title="last pass ${min} min ago">Worker quiet ${min} min</span>`;
 }
 function renderCards(o) {
-  const lc = o.last_candle, p = o.performance || {}, t = o.today, st = o.streak, d = o.latest_decision;
+  const lc = o.last_candle, p = o.performance || {}, t = o.today, st = o.streak, d = o.latest_decision, ls = o.latest_state;
   const total = (p.realized_pnl ?? p.total_pnl ?? 0) + (p.unrealized_pnl ?? 0);
   $("#cards").innerHTML = [
     card("Gold, last close", lc ? price(lc.close) : "—", lc ? when(lc.time) : "no candles yet"),
-    card("Latest decision", d ? `<span class="badge ${esc(d.decision)}">${esc(d.decision)}</span>` : "—",
-      d ? `score ${Number(d.score).toFixed(2)} · ${when(d.candle_close)}` : "none yet"),
+    card("Latest decision", ls ? `<span class="badge ${ST_TONE[ls.state] ?? ""}">${esc(ls.state)}</span>`
+      : d ? `<span class="badge ${esc(d.decision)}">${esc(d.decision)}</span>` : "—",
+      ls ? `${(ls.reasons || [])[0] || ""} · ${when(ls.checked_at)}` : d ? `score ${Number(d.score).toFixed(2)} · ${when(d.candle_close)}` : "none yet"),
     card("Today (demo)", `<span class="${cls(t.pnl)}">${money(t.pnl, true)}</span>`,
       `${t.trades}/${t.max_trades} trades · loss limit ${money(t.max_daily_loss)}`),
     card("Losses in a row", `${st.losses_in_a_row} / ${st.limit}`,
@@ -509,7 +512,8 @@ $("#btnCompare").onclick = (e) => withBusy(e.currentTarget, "Comparing (about a 
   const r = await api(`/api/compare?granularity=${$("#cmpTf").value}&source=${$("#cmpSrc").value}`, { method: "POST" });
   renderCompare(r); loadTestHistory();
 });
-const NAMES = { smc_liquidity: "Smart Money", ema_trend: "EMA trend", vol_breakout: "Breakout (live)", mean_reversion: "Mean reversion" };
+const NAMES = { smc_strict_v1: "Smart Money (strict)", smc_balanced_v1: "Smart Money (balanced)", ema_atr_benchmark_v1: "EMA benchmark",
+  ema_trend: "EMA trend", vol_breakout: "Breakout (live)", mean_reversion: "Mean reversion" };
 function renderCompare(r) {
   if (!r || !r.strategies) return;
   const f2 = (x) => x == null ? "—" : Number(x).toFixed(2);
@@ -548,6 +552,88 @@ async function loadLeague() {
   </tbody></table></div><p class="hint">Counting since ${esc(r.start)} · updated ${when(r.updated)}. ${esc(r.note)}</p>`;
 }
 
+/* ---------- Signals: data quality, worker, rejection attribution, referee, decision states ---------- */
+const DQ_TONE = { OK: "ok", MARKET_CLOSED: "", DEGRADED: "MIXED", STALE: "no", UNAVAILABLE: "no" };
+const WK_TONE = { RUNNING: "ok", RECOVERING: "MIXED", PAUSED_MANUAL: "MIXED", PAUSED_STALE_DATA: "no", PAUSED_BROKER_ERROR: "no", STOPPED: "no" };
+const ST_TONE = { PAPER_TRADE_APPROVED: "ok", CANDIDATE_TRADE: "BUY", NO_TRADE_SETUP: "", NO_TRADE_RISK: "MIXED", NO_TRADE_NEWS: "MIXED",
+  NO_TRADE_SESSION: "", DATA_UNAVAILABLE: "no", DATA_STALE: "no", SYSTEM_PAUSED: "MIXED", PAPER_TRADE_REJECTED: "no" };
+const human = (c) => String(c || "").replace(/_/g, " ").toLowerCase();
+state.attrTf = "H1";
+async function loadSignals() {
+  const [dq, wk, st, at, rf] = await Promise.all([api("/api/data-quality"), api("/api/worker"), api("/api/decision-states?n=25"),
+    api("/api/attribution"), api("/api/referee")].map((p) => p.catch((e) => ({ error: e.message }))));
+  renderDq(dq); renderWorker(wk, st); state.attr = at; state.ref = rf; renderAttr(); renderRef(); renderStates(st);
+}
+function renderDq(q) {
+  if (q.error) { $("#dq").innerHTML = `<p class="empty">${esc(q.error)}</p>`; return; }
+  const rows = [["Source", q.source + (q.secondary ? " + " + q.secondary : " (only one)")], ["Last successful update", q.last_success_at ? when(q.last_success_at) : "—"],
+    ["Newest candle closed", q.newest_candle_close ? when(q.newest_candle_close) : "—"], ["Age (open-market hours)", q.age_open_hours ?? "—"],
+    ["Missing candles (recent)", q.missing_candles], ["Duplicate candles", q.duplicate_candles], ["Bid/ask from the source", q.bid_ask_available ? "yes" : "no (spread assumed)"],
+    ["Provider errors in a row", (q.provider_errors.primary || {}).consecutive ?? 0]];
+  $("#dq").innerHTML = `<div class="row"><span class="badge ${DQ_TONE[q.status] ?? ""}">${esc(q.status)}</span><b>${esc(q.message)}</b></div>
+    ${q.problems.length ? `<ul>${q.problems.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+    <table>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</table>
+    ${q.gaps.length ? `<p class="hint">Gaps: ${q.gaps.map((g) => `${esc(g.missing_candles)} missing before ${esc(when(g.before))}`).join(" · ")}</p>` : ""}`;
+}
+function renderWorker(w, st) {
+  const s = (w && w.state) || {}, last = st && st.states && st.states[0];
+  $("#wk").innerHTML = `<div class="row"><span class="badge ${WK_TONE[s.status] ?? ""}">${esc(s.status || "NEVER STARTED")}</span>
+      <span class="muted">heartbeat ${w.heartbeat ? when(w.heartbeat) : "none"}</span></div>
+    <table><tr><td>Last pass</td><td>${s.last_pass_at ? when(s.last_pass_at) : "—"}</td></tr>
+      <tr><td>Last candle processed</td><td>${s.last_processed_candle ? when(s.last_processed_candle) : "—"}</td></tr>
+      <tr><td>Failing steps</td><td>${esc(Object.keys((s.detail || {}).failing_steps || {}).join(", ") || "none")}</td></tr></table>
+    ${last ? `<h3>Last decision state</h3><div class="row"><span class="badge ${ST_TONE[last.state] ?? ""}">${esc(last.state)}</span><span class="muted">${when(last.checked_at)}</span></div>
+      <ul>${(last.reasons || []).slice(0, 3).map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}`;
+}
+function renderAttr() {
+  const all = state.attr || {}, tfs = Object.keys(all).filter((k) => all[k] && all[k].strategies);
+  if (!tfs.length) { $("#attrTf").innerHTML = ""; $("#attr").innerHTML = `<p class="empty">${esc(all.note || all.error || "No report yet: press Run measurement.")}</p>`; return; }
+  if (!tfs.includes(state.attrTf)) state.attrTf = tfs[0];
+  $("#attrTf").innerHTML = tfs.map((t) => `<button data-tf="${esc(t)}" class="${t === state.attrTf ? "on" : ""}">${esc(TF_NAMES[t] || t)}</button>`).join("");
+  $$("#attrTf button").forEach((b) => b.onclick = () => { state.attrTf = b.dataset.tf; renderAttr(); });
+  $("#attrCsv").href = `/api/attribution.csv?granularity=${encodeURIComponent(state.attrTf)}`;
+  const r = all[state.attrTf];
+  $("#attr").innerHTML = `<p class="muted">${r.candles.toLocaleString()} candles · ${esc(r.source || "")} · built ${when(r.created)}</p>` + r.strategies.map((x) => {
+    if (x.error) return `<div class="item"><b>${esc(NAMES[x.id] || x.id)}</b> <span class="badge no">could not be measured</span> <span class="muted">${esc(x.error)}</span></div>`;
+    const top = Object.entries(x.first_reason_candidates || {}).filter(([, v]) => v.count).sort((a, b) => b[1].count - a[1].count).slice(0, 6);
+    const data = Object.entries(x.first_reason_all_candles || {}).filter(([k, v]) => v.count && ["missing_data", "stale_data", "insufficient_history"].includes(k));
+    return `<details class="item"><summary><b>${esc(NAMES[x.id] || x.id)}</b> <span class="muted">v${esc(x.version)}</span>
+        <span>${x.candidate_setups.toLocaleString()} candidates → <b>${x.approved}</b> traded</span>
+        <span class="muted">${x.trades_per_year}/yr · ${x.avg_days_between_trades ?? "—"} days apart</span></summary>
+      <div class="bars">${top.map(([k, v]) => `<div class="bar-row"><span>${esc(human(k))}</span><div class="progress"><i style="width:${Math.max(1, v.pct)}%"></i></div><span>${v.count.toLocaleString()} · ${v.pct}%</span></div>`).join("") || `<p class="muted">No rejected candidates.</p>`}</div>
+      <p class="hint">Data problems (all candles): ${data.length ? data.map(([k, v]) => `${esc(human(k))} ${v.count.toLocaleString()}`).join(" · ") : "none"} ·
+        signals right after a data gap: ${x.signals_near_a_data_gap}. ${esc(x.mapping)}</p></details>`; }).join("");
+}
+function renderRef() {
+  const all = state.ref || {}, r = all[state.attrTf] || Object.values(all).find((v) => v && v.strategies);
+  if (!r || !r.strategies) { $("#ref").innerHTML = `<p class="empty">${esc(all.note || "No referee report yet.")}</p>`; return; }
+  const f2 = (v) => v == null ? "—" : Number(v).toFixed(2);
+  $("#ref").innerHTML = `<div class="row"><span class="badge ${r.outcome === "NO WINNER" ? "no" : "ok"}">${esc(r.outcome)}</span><span>${esc(r.outcome_text)}</span></div>
+    <div class="tscroll"><table class="stack"><thead><tr><th>Version</th><th>Verdict</th><th>Trades</th><th>Per trade</th><th>Costs ×2</th><th>Worst drop</th><th>Months up</th><th>Why</th></tr></thead><tbody>
+    ${r.strategies.map((s) => { const m = s.metrics; return `<tr><td data-k="Version"><b>${esc(NAMES[s.id] || s.id)}</b></td>
+      <td data-k="Verdict"><span class="badge ${s.verdict === "PASS" ? "ok" : "no"}">${esc(s.verdict)}</span></td><td data-k="Trades">${m.trades}</td>
+      <td data-k="Per trade">${f2(m.expectancy_r)}R</td><td data-k="Costs ×2">${f2(m.double_costs_expectancy_r)}R</td><td data-k="Worst drop">${pct(m.max_drawdown_pct)}</td>
+      <td data-k="Months up">${esc(m.profitable_months)}</td><td data-k="Why">${esc(s.reasons.join("; ") || "passed every rule")}${s.warnings.length ? `<div class="muted">${esc(s.warnings.join("; "))}</div>` : ""}</td></tr>`; }).join("")}
+    </tbody></table></div>
+    ${r.explanation && r.explanation.ok ? `<h3>Claude's explanation</h3><p>${esc(r.explanation.text)}</p><p class="hint">${esc(r.explanation.note)}</p>`
+      : `<p class="hint">No written explanation${r.explanation && r.explanation.reason ? ` (${esc(r.explanation.reason)})` : ""}: the verdicts above stand on their own.</p>`}
+    <p class="hint">Unseen period ${esc(((r.periods || {}).out_of_sample || ["", ""])[0].slice(0, 10))} to ${esc(((r.periods || {}).out_of_sample || ["", ""])[1].slice(0, 10))}. ${esc(r.note)}</p>`;
+}
+function renderStates(st) {
+  const rows = (st && st.states) || [];
+  $("#states").innerHTML = rows.length ? `<div class="tscroll"><table class="stack"><thead><tr><th>When</th><th>State</th><th>Data</th><th>Why</th></tr></thead><tbody>
+    ${rows.map((x) => `<tr><td data-k="When">${when(x.checked_at)}</td><td data-k="State"><span class="badge ${ST_TONE[x.state] ?? ""}">${esc(x.state)}</span></td>
+      <td data-k="Data">${esc(x.data_status)}</td><td data-k="Why">${esc((x.reasons || []).slice(0, 2).join("; "))}</td></tr>`).join("")}</tbody></table></div>`
+    : `<p class="empty">No decision states yet: the worker writes one on each pass.</p>`;
+}
+$("#btnMeasure").addEventListener("click", (e) => withBusy(e.currentTarget, "Measuring…", async () => {
+  const r = await api(`/api/measure?granularity=${encodeURIComponent(state.attrTf)}&source=long`, { method: "POST" });
+  const keep = (o) => (o && !o.note && !o.error ? o : {});
+  state.attr = Object.assign({}, keep(state.attr), { [r.attribution.granularity]: r.attribution });
+  state.ref = Object.assign({}, keep(state.ref), { [r.referee.granularity]: r.referee });
+  renderAttr(); renderRef(); toast("Measurement done: " + r.referee.outcome);
+}));
+
 /* ---------- Evidence, safety ---------- */
 function renderEvidence(o) {
   const e = o.evidence;
@@ -573,7 +659,8 @@ function renderSafety(o) {
 
 /* ---------- Start ---------- */
 async function refreshAll() {
-  try { await loadOverview(); await loadChart(); loadLeague().catch(() => {}); } catch (e) { toast(e.message); }
+  try { state.dq = await api("/api/data-quality").catch(() => null); await loadOverview(); await loadChart(); loadLeague().catch(() => {});
+    if ($("#pane-signals").classList.contains("on")) loadSignals().catch(() => {}); } catch (e) { toast(e.message); }
 }
 (async function start() {
   try { const t = localStorage.getItem("gold.tab"); if (t) { const b = $(`.tab[data-tab="${t}"]`); if (b) b.click(); } } catch { /* ignore */ }

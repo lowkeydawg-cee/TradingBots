@@ -16,7 +16,15 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api import routes_dashboard, routes_health, routes_market, routes_reports, routes_signals, routes_trades
+from app.api import (
+    routes_dashboard,
+    routes_health,
+    routes_market,
+    routes_measure,
+    routes_reports,
+    routes_signals,
+    routes_trades,
+)
 from app.api.auth import AuthMiddleware
 from app.container import Container, build
 from app.logging_config import configure_logging, get_logger
@@ -45,7 +53,8 @@ def create_app(c: Container | None = None, settings: Settings | None = None) -> 
         return cont.settings.dashboard_password.get_secret_value() if cont is not None else ""
 
     app.add_middleware(AuthMiddleware, password=password)
-    for r in (routes_health, routes_market, routes_signals, routes_trades, routes_reports, routes_dashboard):
+    for r in (routes_health, routes_market, routes_signals, routes_trades, routes_reports, routes_dashboard,
+              routes_measure):
         app.include_router(r.router)
     app.mount("/static", StaticFiles(directory=str(WEB / "static")), name="static")
 

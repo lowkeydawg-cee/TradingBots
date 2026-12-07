@@ -36,6 +36,11 @@ class Container:
     executor: Executor | None
     notifier: Notifier
 
+    @property
+    def secondary_name(self) -> str | None:
+        sec = self.candles.secondary
+        return sec.name if sec is not None else None
+
 
 def build_provider(s: Settings, instrument: Instrument) -> MarketDataProvider:
     if s.market_data_source == "csv":
@@ -50,6 +55,17 @@ def build_provider(s: Settings, instrument: Instrument) -> MarketDataProvider:
     return YahooGold(instrument.yahoo_symbol, instrument.assumed_spread_usd)
 
 
+def build_secondary(s: Settings, instrument: Instrument) -> MarketDataProvider | None:
+    """The optional cross-check source. The strategies never see it; only the data-quality service does."""
+    if s.secondary_market_data_source == "stooq":
+        from app.market_data.stooq_adapter import StooqSpotGold
+
+        return StooqSpotGold(instrument.assumed_spread_usd)
+    if s.secondary_market_data_source == "csv":
+        return CsvProvider(s.secondary_market_data_csv, instrument.assumed_spread_usd, s.granularity)
+    return None
+
+
 def build_executor(s: Settings, sessions: sessionmaker[Session]) -> Executor | None:
     if s.mode is not TradingMode.PAPER:
         return None
@@ -62,7 +78,8 @@ def build_executor(s: Settings, sessions: sessionmaker[Session]) -> Executor | N
     return PaperExecutor(s, sessions)
 
 
-def build(settings: Settings, provider: MarketDataProvider | None = None, create_tables: bool = False) -> Container:
+def build(settings: Settings, provider: MarketDataProvider | None = None, create_tables: bool = False,
+          secondary: MarketDataProvider | None = None) -> Container:
     s = validate_startup(settings)
     engine = get_engine(s.database_url)
     if create_tables:
@@ -71,6 +88,7 @@ def build(settings: Settings, provider: MarketDataProvider | None = None, create
     limits, instrument = load_limits(s.risk_config), load_instrument(s.instruments_config)
     blackout = NewsBlackout.from_files(s.news_blackouts_config, ROOT / "data" / "raw" / "calendar.csv")
     provider = provider or build_provider(s, instrument)
-    return Container(s, sessions, limits, instrument, blackout, provider, CandleService(provider, sessions),
+    secondary = secondary or build_secondary(s, instrument)
+    return Container(s, sessions, limits, instrument, blackout, provider, CandleService(provider, sessions, secondary),
                      SignalEngine(limits, blackout), RiskEngine(limits, instrument, blackout),
                      build_executor(s, sessions), Notifier(s))

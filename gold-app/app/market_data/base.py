@@ -54,6 +54,7 @@ def closed_only(df: pd.DataFrame, granularity: Granularity, now: datetime | None
 
 class MarketDataProvider(ABC):
     name: str = "base"
+    has_bid_ask: bool = False          # True only when quotes carry a real bid and ask (not one price + assumed spread)
 
     @abstractmethod
     def candles(self, granularity: Granularity, count: int) -> pd.DataFrame:

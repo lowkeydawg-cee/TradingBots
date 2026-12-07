@@ -1,9 +1,10 @@
 # Strategy versions. A rule change = a new version (and a fresh validation period), never a silent edit.
 # Results for each version are appended to data/strategy_versions/<id>-<version>.json by the comparison test.
 strategies:
-  - id: smc_liquidity
+  - id: smc_strict_v1
     version: 1.0.0
     created: 2026-12-06
+    renamed_from: smc_liquidity 1.0.0 (identical rules; only the id changed when the versions split on 2026-12-07)
     description: >-
       Smart Money Concepts: H4 structure bias; on H1 a liquidity sweep, then a BOS/CHoCH, then a retest of a fresh
       FVG or order block formed in that leg, in discount (longs) / premium (shorts); stop beyond the sweep,
@@ -13,6 +14,26 @@ strategies:
       - Spread is an assumption (no free bid/ask for gold); volume is not used (Yahoo volume is futures volume).
       - Historical news is only the recurring windows (NFP, rollover, weekly reopen), not every past CPI/FOMC.
       - Many conditions in a row: few trades, so results carry wide uncertainty.
+      - Validation has a single candidate (the original settings), so nothing looser can be chosen.
+  - id: smc_balanced_v1
+    version: 1.0.0
+    created: 2026-12-07
+    description: >-
+      The strict SMC rules with four objective relaxations and nothing else: setup window 48 bars (strict 24); minimum
+      reward/risk 1.5 and a 1.5R fallback target (strict 2.0); entry allowed in discount OR equilibrium for longs
+      (premium or equilibrium for shorts) instead of discount only; any touch of a still-valid zone counts as the
+      retest (strict: first touch only). Same sessions, bias, news, volatility, data-gap and stop rules.
+    known_weaknesses:
+      - Written after the strict version produced 0 trades, so it is judged only on periods it was not designed on.
+      - Lower reward/risk needs a higher win rate to break even after costs.
+      - Later retests can enter after the move has already happened.
+  - id: ema_atr_benchmark_v1
+    version: 1.0.0
+    created: 2026-12-07
+    description: >-
+      Benchmark: 20/50 EMA cross in the direction of the 200 EMA; stop 2 ATR, target 2R. On intraday candles it trades
+      only in the London and New York sessions, like SMC. Same news rule, costs and risk as every other strategy.
+    known_weaknesses: [Late entries and many small losses in ranges.]
   - id: ema_trend
     version: 1.0.0
     created: 2026-12-06

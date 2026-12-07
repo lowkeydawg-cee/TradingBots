@@ -1,7 +1,9 @@
-"""Signal worker: newest closed candle -> agents -> proposal -> risk engine -> (paper mode only) demo order.
+"""Signal worker: data-quality check -> newest closed candle -> agents -> proposal -> risk engine -> (paper mode with
+two agreeing data sources only) demo order.
 
-Every run writes one journal row, NO_TRADE included. Each candle is decided once (its proposal id is unique), and
-each order id is derived from the proposal, so a restart or a retry can never trade the same candle twice.
+Every pass ends in one exact DecisionState (app/domain/enums.py): bad or old data is DATA_UNAVAILABLE / DATA_STALE,
+never an ordinary NO_TRADE. Each candle is decided once (its proposal id is unique), and each order id is derived
+from the proposal, so a restart or a retry can never trade the same candle twice.
 """
 
 from __future__ import annotations
@@ -12,13 +14,16 @@ from typing import Any
 from sqlalchemy import select
 
 from app.container import Container
-from app.domain.enums import OrderStatus
+from app.domain.enums import DataStatus, DecisionState, OrderStatus
 from app.domain.errors import DuplicateOrderError, OrderRejectedError, SafetyError
 from app.domain.models import SafetyEventRow
 from app.domain.schemas import OrderRequest, Quote, RiskDecision
 from app.logging_config import get_logger
+from app.market_data import quality_service
+from app.market_data.quality_service import QualityStatus
 from app.risk.risk_engine import RiskContext
 from app.storage.database import session_scope
+from app.storage.reliability import DecisionStates
 from app.storage.repositories import Controls, JournalRepository, OrderRepository, PositionRepository, SafetyLog
 
 log = get_logger("signal_worker")
@@ -55,20 +60,81 @@ def risk_context(c: Container, now: datetime, quote: Quote | None, assumed: bool
                        pnl_today=pnl_today, losing_streak=streak, last_loss_at=last_loss, paused_by_user=paused)
 
 
+def classify_no_trade(opinions: list[Any]) -> tuple[DecisionState, list[str]]:
+    """Why a NO_TRADE proposal is NO_TRADE. Data problems found by the agents are data states, never NO_TRADE."""
+    by = {o.agent: o for o in opinions}
+    ctx = by.get("market_context")
+    if ctx is not None and ctx.veto:
+        data = [r for r in ctx.reasons if r.startswith("data:")]
+        if data:
+            stale = any("stale" in r or "closed" in r and "ago" in r for r in data)
+            return (DecisionState.DATA_STALE if stale else DecisionState.DATA_UNAVAILABLE), data
+        if any("spread" in r for r in ctx.reasons):
+            return DecisionState.NO_TRADE_RISK, [r for r in ctx.reasons if "spread" in r]
+    news = by.get("news")
+    if news is not None and news.veto:
+        return DecisionState.NO_TRADE_NEWS, list(news.reasons)
+    reasons = [r for o in opinions for r in o.reasons]
+    if any("session" in r and ("outside" in r or "closed" in r) for r in reasons):
+        return DecisionState.NO_TRADE_SESSION, reasons[:5]
+    strat = by.get("strategy")
+    return DecisionState.NO_TRADE_SETUP, list(strat.reasons if strat else reasons[:5])
+
+
+def data_status(c: Container, df: Any, now: datetime) -> QualityStatus:
+    return quality_service.evaluate(df, c.settings.granularity, c.sessions, c.provider.name, c.secondary_name,
+                                    c.settings.orders_allowed, now)
+
+
+def _record_state(c: Container, state: DecisionState, q: QualityStatus, proposal_id: str | None,
+                  candle_time: datetime | None, reasons: list[str], now: datetime) -> None:
+    with session_scope(c.sessions) as s:
+        DecisionStates(s).record(c.settings.granularity.value, state.value, proposal_id, candle_time, q.status,
+                                 reasons, {"single_source": q.single_source, "data_message": q.message}, now)
+
+
+def _history(c: Container) -> int:
+    g = c.settings.granularity
+    return max(c.signals.params.warmup + 120, quality_service.load_config()["timeframes"][g.value]["history_bars"] + 20)
+
+
+def data_gate(c: Container, now: datetime | None = None) -> dict[str, Any] | None:
+    """The data check alone (no analysis): the result when data is stale or unavailable, else None. Used when the
+    newest candle was already processed, so a feed that goes quiet afterwards still shows as a data problem."""
+    now = now or datetime.now(UTC)
+    df = c.candles.load(c.settings.granularity, limit=_history(c))
+    q = data_status(c, df, now)
+    if q.status not in (DataStatus.UNAVAILABLE.value, DataStatus.STALE.value):
+        return None
+    state = DecisionState.DATA_UNAVAILABLE if q.status == DataStatus.UNAVAILABLE.value else DecisionState.DATA_STALE
+    _record_state(c, state, q, None, df.index[-1].to_pydatetime() if len(df) else None, q.problems, now)
+    return {"status": "data", "state": state.value, "data_status": q.status, "problems": q.problems, "decision": None}
+
+
 def run_once(c: Container, now: datetime | None = None, quote: Quote | None = None,
              assumed: bool = True) -> dict[str, Any]:
     now = now or datetime.now(UTC)
     g = c.settings.granularity
-    df = c.candles.load(g, limit=c.signals.params.warmup + 120)
+    df = c.candles.load(g, limit=_history(c))
+    candle_time = df.index[-1].to_pydatetime() if len(df) else None
+    q = data_status(c, df, now)
+    if q.status in (DataStatus.UNAVAILABLE.value, DataStatus.STALE.value):
+        state = DecisionState.DATA_UNAVAILABLE if q.status == DataStatus.UNAVAILABLE.value else DecisionState.DATA_STALE
+        _record_state(c, state, q, None, candle_time, q.problems, now)
+        log.warning("decision_blocked_by_data", state=state.value, problems=q.problems[:3])
+        return {"status": "data", "state": state.value, "data_status": q.status, "problems": q.problems,
+                "decision": None}
     if quote is None:
         quote, assumed = get_quote(c)
     proposal, opinions = c.signals.analyze(df, g, quote, now)
     with session_scope(c.sessions) as s:
         if JournalRepository(s).exists(proposal.proposal_id):
             return {"status": "already decided", "proposal_id": proposal.proposal_id}
+        paused = Controls(s).paused()
 
     risk: RiskDecision | None = None
     order_result = None
+    state, why = classify_no_trade(opinions) if not c.signals.is_trade(proposal) else (DecisionState.NO_TRADE_SETUP, [])
     if c.signals.is_trade(proposal):
         atr = next((o.facts.get("atr") for o in opinions if o.agent == "strategy"), None)
         last_close = (df.index[-1] + timedelta(seconds=g.seconds)).to_pydatetime() if len(df) else None
@@ -76,29 +142,48 @@ def run_once(c: Container, now: datetime | None = None, quote: Quote | None = No
         risk = c.risk.check(proposal, ctx)
         if risk.approved and reconciliation_failed(c):
             risk = RiskDecision(approved=False, reasons=["last reconciliation found differences: no new orders"])
-        if risk.approved and c.executor is not None and quote is not None:
+        if not risk.approved:
+            state, why = DecisionState.NO_TRADE_RISK, list(risk.reasons)
+        elif c.executor is None or quote is None or not q.paper_execution_allowed:
+            # rules and risk passed, but no demo order: research mode, or only one data source to trust
+            state = DecisionState.CANDIDATE_TRADE
+            why = [q.message if q.single_source else "research mode: advice only" if c.executor is None
+                   else "no price quote" if quote is None else q.message]
+        else:
             order_result = place(c, proposal.proposal_id, risk, proposal, quote)
             if order_result.get("status") != OrderStatus.FILLED.value:
                 risk = RiskDecision(approved=False, reasons=risk.reasons + [f"order not filled: "
                                                                             f"{order_result.get('reason')}"],
                                     client_order_id=risk.client_order_id)
+                state, why = DecisionState.PAPER_TRADE_REJECTED, [str(order_result.get("reason"))]
+            else:
+                state, why = DecisionState.PAPER_TRADE_APPROVED, [f"filled at {order_result.get('fill_price')}"]
+    if paused and state not in (DecisionState.PAPER_TRADE_APPROVED, DecisionState.DATA_STALE,
+                                DecisionState.DATA_UNAVAILABLE):
+        state, why = DecisionState.SYSTEM_PAUSED, ["paused from the dashboard: no new demo orders"] + why
     with session_scope(c.sessions) as s:
         JournalRepository(s).record(proposal, opinions, risk, c.settings.mode.value)
+    _record_state(c, state, q, proposal.proposal_id, candle_time, why, now)
     if c.signals.is_trade(proposal):
-        alert(c, proposal, risk, order_result)
+        alert(c, proposal, risk, order_result, state)
     out = {"status": "decided", "proposal_id": proposal.proposal_id, "decision": proposal.decision.value,
+           "state": state.value, "data_status": q.status, "single_source": q.single_source,
            "score": proposal.score, "risk": risk.model_dump() if risk else None, "order": order_result}
     log.info("decision", **{k: v for k, v in out.items() if k != "risk"},
              risk_reasons=risk.reasons if risk else [])
     return out
 
 
-def alert(c: Container, proposal: Any, risk: RiskDecision | None, order: dict[str, Any] | None) -> None:
+def alert(c: Container, proposal: Any, risk: RiskDecision | None, order: dict[str, Any] | None,
+          state: DecisionState | None = None) -> None:
     """One phone alert per BUY/SELL proposal: the advice, its levels, and what the risk engine did with it."""
     side = proposal.decision.value
     levels = f"entry {proposal.entry:,.2f}, stop {proposal.stop_loss:,.2f}, target {proposal.take_profit:,.2f}"
     if order and order.get("status") == OrderStatus.FILLED.value:
         verdict = f"DEMO order filled at {order.get('fill_price'):,.2f}, {order.get('units'):g} oz"
+    elif state is DecisionState.CANDIDATE_TRADE:
+        verdict = f"risk check passed; candidate only, no demo order ({quality_service.SINGLE_SOURCE_MESSAGE})" \
+            if c.secondary_name is None else "risk check passed; candidate only, no demo order"
     elif risk is not None and risk.approved:
         verdict = "risk check passed (research mode: advice only, no order)"
     else:

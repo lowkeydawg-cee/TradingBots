@@ -1,6 +1,8 @@
 # Smart Money Concepts (SMC) strategy: definitions, data and validation
 
-Strategy id `smc_liquidity`, version 1.0.0 (code: `app/strategy/smc/`, registry: `config/strategies.yaml`).
+Strategy id `smc_strict_v1`, version 1.0.0 (renamed from `smc_liquidity` 1.0.0 on 2026-12-07 with identical rules;
+code: `app/strategy/smc/`, registry: `config/strategies.yaml`). A separately versioned `smc_balanced_v1` is described
+at the end.
 Demo and research only. It is **not** the live strategy. It never places an order: it produces a proposal,
 and only the deterministic risk engine can approve a trade.
 
@@ -163,3 +165,27 @@ It is always `advice_only`.
 - News windows are recurring times plus a free calendar feed, so unscheduled shocks are missed.
 - The rules are strict, so trades are few. Few trades means wide uncertainty: "not enough trades" is a
   real answer.
+
+## Balanced version (`smc_balanced_v1` 1.0.0, 2026-12-07)
+
+Written after the strict version produced 0 trades on real data, so it may only be judged on periods it was not
+designed on (the referee uses out-of-sample and walk-forward results only). Exactly four objective relaxations;
+everything else (sessions, HTF bias rule, news rule, volatility and data-gap filters, stop rule, costs, risk) is the
+same as strict:
+
+| Rule | Strict | Balanced |
+|---|---|---|
+| Setup window (sweep to entry) | 24 bars | 48 bars |
+| Minimum reward/risk, and the fixed fallback target | 2.0 | 1.5 |
+| Where a long may enter in the dealing range | discount only | discount or equilibrium (not premium); shorts mirrored |
+| Retest | first touch of the zone | any touch of a zone that is still valid (not invalidated) |
+
+The defaults of `SMCParams` reproduce strict exactly; a test pins the strict decisions to hashes recorded before
+these options existed.
+
+## Rejection attribution
+
+`app/backtesting/attribution.py` records, for every candle, the first failed rule and every failed rule in one shared
+vocabulary (`insufficient_history`, `htf_bias_missing`, ... `unknown_error`). SMC codes map one to one (see
+`ATTRIBUTION` in `strategy.py`). A candidate setup for SMC is a candle with a liquidity sweep inside the setup window.
+Missing data (`missing_data`) and short history (`insufficient_history`) are counted apart from "no setup".
