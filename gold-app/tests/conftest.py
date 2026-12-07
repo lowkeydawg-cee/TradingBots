@@ -21,7 +21,8 @@ from app.storage.database import _engines
 
 ENV_KEYS = ["TRADING_MODE", "DEMO_TRADING", "TRADING_ENABLED", "DATABASE_URL", "MARKET_DATA_SOURCE", "MARKET_DATA_CSV",
             "EXECUTOR", "GRANULARITY", "OANDA_PRACTICE_API_URL", "OANDA_DEMO_TOKEN", "OANDA_DEMO_ACCOUNT_ID",
-            "GOLD_APP_PASSWORD", "NTFY_TOPIC", "NTFY_SERVER", "SIBLING_ENV", "WATCH_ONLY"]
+            "GOLD_APP_PASSWORD", "NTFY_TOPIC", "NTFY_SERVER", "SIBLING_ENV", "WATCH_ONLY", "ANTHROPIC_API_KEY",
+            "SECONDARY_MARKET_DATA_SOURCE", "SECONDARY_MARKET_DATA_CSV"]
 
 
 @pytest.fixture(autouse=True)
@@ -64,10 +65,10 @@ def _reset_db(url: str) -> None:
 def make_container(make_settings: Callable[..., Settings], csv_path: Path) -> Iterator[Callable[..., Container]]:
     made: list[Container] = []
 
-    def _make(provider: Any = None, **kw: Any) -> Container:
+    def _make(provider: Any = None, secondary: Any = None, **kw: Any) -> Container:
         s = make_settings(MARKET_DATA_SOURCE="csv", MARKET_DATA_CSV=str(csv_path), GRANULARITY="D", **kw)
         _reset_db(s.database_url)
-        c = build(s, provider=provider, create_tables=True)
+        c = build(s, provider=provider, create_tables=True, secondary=secondary)
         c.blackout.recurring, c.blackout.events = [], []          # tests opt in to blackouts explicitly
         made.append(c)
         return c

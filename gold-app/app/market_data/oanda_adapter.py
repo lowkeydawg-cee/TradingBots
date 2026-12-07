@@ -29,6 +29,7 @@ def practice_client(base_url: str, token: str) -> httpx.Client:
 
 class OandaPracticeData(MarketDataProvider):
     name = "oanda"
+    has_bid_ask = True
 
     def __init__(self, base_url: str, token: str, account_id: str, client: httpx.Client | None = None) -> None:
         self.client = client or practice_client(base_url, token)

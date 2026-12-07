@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
@@ -34,8 +34,23 @@ from app.risk.news_blackout import NewsBlackout
 from app.strategy.smc import concepts as smc
 from app.strategy.smc.concepts import DOWN, UP
 
-STRATEGY_ID = "smc_liquidity"
+STRATEGY_ID = "smc_strict_v1"        # was "smc_liquidity" 1.0.0: same rules, renamed when the versions split
 VERSION = "1.0.0"
+BALANCED_ID = "smc_balanced_v1"
+
+# Strict SMC reason codes -> the attribution vocabulary (app/backtesting/attribution.py). The strict codes stay
+# exactly as they were; this map only translates them.
+ATTRIBUTION = {
+    "WARMUP": "insufficient_history", "DATA_GAP": "missing_data", "BIAS_UNCERTAIN": "htf_bias_uncertain",
+    "BIAS_RANGING": "htf_bias_uncertain", "BIAS_MISSING": "htf_bias_missing",
+    "ABNORMAL_VOLATILITY": "volatility_invalid", "OUTSIDE_SESSION": "session_filter",
+    "NEWS_BLACKOUT": "news_blackout", "NO_LIQUIDITY_SWEEP": "liquidity_sweep_missing",
+    "NO_STRUCTURE_BREAK": "bos_missing", "CHOCH_INVALIDATED": "choch_missing", "NO_ZONE_RETEST": "retest_missing",
+    "NO_CONFIRMATION_CANDLE": "retest_missing", "ENTRY_OUTSIDE_ZONE": "entry_zone_invalid",
+    "NOT_IN_DISCOUNT": "entry_zone_invalid", "NOT_IN_PREMIUM": "entry_zone_invalid",
+    "STOP_ON_WRONG_SIDE": "stop_invalid", "NO_LIQUIDITY_TARGET": "reward_target_invalid",
+    "REWARD_RISK_TOO_LOW": "risk_reward_too_low",
+}
 
 
 class SMCParams(BaseModel):
@@ -67,6 +82,9 @@ class SMCParams(BaseModel):
     htf_min_bars: int = Field(default=60, ge=10)
     quality_window: int = Field(default=48, ge=5)
     max_hold_bars: int = Field(default=72, ge=1)            # read by the backtester
+    # Relaxations used only by smc_balanced_v1 (the defaults reproduce smc_strict_v1 exactly):
+    discount_mode: Literal["discount", "not_opposite"] = "discount"   # not_opposite: equilibrium also allowed
+    retest_mode: Literal["first_touch", "any_touch"] = "first_touch"  # any_touch: later touches of a live zone
 
     @property
     def warmup(self) -> int:
@@ -120,10 +138,15 @@ def _gaps(index: pd.DatetimeIndex, seconds: int) -> np.ndarray:
 
 def analyze(df: pd.DataFrame, htf: pd.DataFrame, g: Granularity, htf_g: Granularity,
             p: SMCParams = SMCParams(), blackout: NewsBlackout | None = None,
-            detail_for: str = "trades") -> tuple[pd.DataFrame, list[SMCProposal]]:
+            detail_for: str = "trades", attribution: bool = False,
+            strategy_id: str = STRATEGY_ID) -> tuple[pd.DataFrame, list[SMCProposal]]:
     """Runs over every bar of df (setup timeframe) and returns the per-bar decisions (the backtester's input:
     decision, entry, stop, target, atr, reasons) plus the full proposal for each bar listed by `detail_for`
-    ("trades": every candidate bar, "last": only the newest bar, "all": every bar)."""
+    ("trades": every candidate bar, "last": only the newest bar, "all": every bar).
+
+    `reasons` is the FIRST failed rule (the strict order). With `attribution=True` an extra column `all_reasons`
+    lists EVERY rule that fails on that bar, in the attribution vocabulary, and `sweep` marks bars with a liquidity
+    sweep in the setup window (the candidate setups). The decisions are identical either way."""
     n = len(df)
     a = atr(df, p.atr_n)
     av = a.to_numpy(float)
@@ -143,6 +166,11 @@ def analyze(df: pd.DataFrame, htf: pd.DataFrame, g: Granularity, htf_g: Granular
         bias = smc.align_closed(htf, smc.htf_bias(hst, p.htf_min_bars), htf_g.seconds, df.index, g.seconds)
     else:
         bias = np.array(["uncertain"] * n, dtype=object)
+    if len(htf):
+        h_close = (htf.index + pd.Timedelta(seconds=htf_g.seconds)).to_numpy()
+        has_htf = np.searchsorted(h_close, (df.index + pd.Timedelta(seconds=g.seconds)).to_numpy(), "right") > 0
+    else:
+        has_htf = np.zeros(n, dtype=bool)
     session_ok = smc.in_sessions(df.index, p.sessions)
     gap = _gaps(df.index, g.seconds)
     gap_recent = pd.Series(gap.astype(int)).rolling(p.quality_window, min_periods=1).max().to_numpy() > 0
@@ -158,32 +186,44 @@ def analyze(df: pd.DataFrame, htf: pd.DataFrame, g: Granularity, htf_g: Granular
             zk += 1
         for z in live:
             z.update(h[t], lo[t], c[t], t)
-        live = [z for z in live if z.state not in ("filled", "invalidated") or z.touched_at == t]
-        prop = SMCProposal(timeframe=g.value, htf_timeframe=htf_g.value, data_time=bar_close[t].isoformat())
+        if p.retest_mode == "any_touch":
+            live = [z for z in live if z.state != "invalidated" or z.touched_at == t]
+        else:
+            live = [z for z in live if z.state not in ("filled", "invalidated") or z.touched_at == t]
+        prop = SMCProposal(timeframe=g.value, htf_timeframe=htf_g.value, data_time=bar_close[t].isoformat(),
+                           strategy=strategy_id)
         codes = prop.reason_codes
         b = str(bias[t])
         prop.structure_state = {"htf_bias": b, "internal_trend": int(internal.trend[t]),
                                 "external_trend": int(external.trend[t])}
-        if t < p.warmup or not np.isfinite(av[t]):
-            codes.append("WARMUP")
-        elif gap_recent[t]:
-            codes.append("DATA_GAP")
-        elif b not in ("bullish", "bearish"):
-            codes.append(f"BIAS_{b.upper()}")
-        elif np.isfinite(vol_rank[t]) and vol_rank[t] > p.max_vol_pct:
-            codes.append("ABNORMAL_VOLATILITY")
-        elif not session_ok[t]:
-            codes.append("OUTSIDE_SESSION")
-        elif blackout is not None and blackout.active(bar_close[t].to_pydatetime()) is not None:
-            codes.append("NEWS_BLACKOUT")
+        warm = t < p.warmup or not np.isfinite(av[t])
+        gates = [code for code, failed in (
+            ("WARMUP", warm), ("DATA_GAP", bool(gap_recent[t])),
+            ("BIAS_MISSING" if attribution and not has_htf[t] else f"BIAS_{b.upper()}",
+             b not in ("bullish", "bearish")),
+            ("ABNORMAL_VOLATILITY", bool(np.isfinite(vol_rank[t]) and vol_rank[t] > p.max_vol_pct)),
+            ("OUTSIDE_SESSION", not session_ok[t]),
+            ("NEWS_BLACKOUT", blackout is not None and (attribution or not warm) and
+             blackout.active(bar_close[t].to_pydatetime()) is not None)) if failed]
+        if gates:
+            codes.append("BIAS_UNCERTAIN" if gates[0] == "BIAS_MISSING" else gates[0])
         else:
             _setup(t, UP if b == "bullish" else DOWN, prop, p, df, av, internal, external, pools, sw, live, disp)
         trade = prop.decision != Decision.NO_TRADE.value
-        rows.append((prop.decision, prop.entry if trade else np.nan, prop.stop_loss if trade else np.nan,
-                     prop.take_profit if trade else np.nan, av[t], ";".join(codes)))
+        row: tuple[Any, ...] = (prop.decision, prop.entry if trade else np.nan, prop.stop_loss if trade else np.nan,
+                                prop.take_profit if trade else np.nan, av[t], ";".join(codes))
+        if attribution:
+            every = [ATTRIBUTION[x] for x in gates]
+            if not warm and b in ("bullish", "bearish"):
+                every += _setup_all(t, UP if b == "bullish" else DOWN, p, df, av, internal, external, pools, sw,
+                                    live, disp)
+            row += (";".join(dict.fromkeys(every)),
+                    any(t - p.setup_window <= x.bar <= t for x in sw) if not warm else False)
+        rows.append(row)
         if detail_for == "all" or (detail_for == "trades" and trade) or (detail_for == "last" and t == n - 1):
             props.append(prop)
-    out = pd.DataFrame(rows, index=df.index, columns=["decision", "entry", "stop", "target", "atr", "reasons"])
+    cols = ["decision", "entry", "stop", "target", "atr", "reasons"] + (["all_reasons", "sweep"] if attribution else [])
+    out = pd.DataFrame(rows, index=df.index, columns=cols)
     return out, props
 
 
@@ -209,8 +249,7 @@ def _setup(t: int, side: int, prop: SMCProposal, p: SMCParams, df: pd.DataFrame,
         codes.append("CHOCH_INVALIDATED")
         return
     setup_type = ("CHoCH" if abs(kind) == 2 else "BOS")
-    zones = [z for z in live if z.side == side and sweep.bar <= z.created <= t and z.touched_at == t
-             and z.state in ("partial", "filled")]
+    zones = _retested(live, side, sweep.bar, t, p, lo[t], h[t])
     if not zones:
         codes.append("NO_ZONE_RETEST")
         return
@@ -229,7 +268,7 @@ def _setup(t: int, side: int, prop: SMCProposal, p: SMCParams, df: pd.DataFrame,
     where = smc.zone_of(entry, rng)
     prop.structure_state.update({"dealing_range": rng, "price_zone": where, "break": setup_type,
                                  "break_time": df.index[b].isoformat()})
-    if p.require_discount and where != ("discount" if side == UP else "premium"):
+    if p.require_discount and not _zone_ok(where, side, p):
         codes.append("NOT_IN_DISCOUNT" if side == UP else "NOT_IN_PREMIUM")
         return
     stop = sweep.extreme - side * p.stop_buffer_atr * a
@@ -272,6 +311,81 @@ def _setup(t: int, side: int, prop: SMCProposal, p: SMCParams, df: pd.DataFrame,
     extras = sum([sweep.equal, len(other) > 0, setup_type == "CHoCH", kind_t == "liquidity",
                   bool(disp[max(sweep.bar, b - 3):t + 1].astype(bool).any())])
     prop.confidence = "high" if extras >= 4 else "medium" if extras >= 2 else "low"
+
+
+def _retested(live: list[smc.Zone], side: int, start: int, t: int, p: SMCParams, low: float,
+              high: float) -> list[smc.Zone]:
+    """Zones of `side` created from `start` to t that price retests at bar t. Strict: the FIRST touch only.
+    Balanced (any_touch): any bar whose range overlaps a zone that is not invalidated."""
+    if p.retest_mode == "any_touch":
+        return [z for z in live if z.side == side and start <= z.created < t and z.state != "invalidated"
+                and low <= z.top and high >= z.bottom]
+    return [z for z in live if z.side == side and start <= z.created <= t and z.touched_at == t
+            and z.state in ("partial", "filled")]
+
+
+def _zone_ok(where: str, side: int, p: SMCParams) -> bool:
+    want = "discount" if side == UP else "premium"
+    if p.discount_mode == "not_opposite":
+        return where in (want, "equilibrium")
+    return where == want
+
+
+def _setup_all(t: int, side: int, p: SMCParams, df: pd.DataFrame, av: np.ndarray, internal: smc.Structure,
+               external: smc.Structure, pools: list[smc.Pool], sw: list[smc.Sweep], live: list[smc.Zone],
+               disp: np.ndarray) -> list[str]:
+    """Every setup rule that fails at bar t, each checked on its own (attribution only; decisions come from
+    _setup). Where a rule needs an earlier element that is missing, the setup window is used instead."""
+    o, lo, h, c = (df[k].to_numpy(float) for k in ("open", "low", "high", "close"))
+    out: list[str] = []
+    want = DOWN if side == UP else UP
+    sweep = next((s for s in reversed(sw) if s.side == want and t - p.setup_window <= s.bar <= t), None)
+    if sweep is None:
+        out.append("liquidity_sweep_missing")
+        if not smc.open_pools(pools, t, want, float(c[t]), df):
+            out.append("liquidity_pool_missing")
+    start = sweep.bar if sweep else max(0, t - p.setup_window)
+    ev = [i for i in range(start, t + 1) if np.sign(internal.event[i]) == side]
+    if not ev:
+        out += ["bos_missing", "choch_missing"]
+    elif any(internal.choch_invalidated[ev[-1] + 1:t + 1]):
+        out.append("choch_missing")
+    formed = [z for z in live if z.side == side and start <= z.created <= t]
+    if not any(z.kind == "OB" for z in formed) and not any(z.kind == "FVG" for z in formed):
+        out += ["order_block_missing", "fair_value_gap_missing"]
+        if not (disp[start:t + 1] == side).any():
+            out.append("displacement_missing")
+    zones = _retested(live, side, start, t, p, lo[t], h[t])
+    a = av[t]
+    if not zones:
+        out.append("retest_missing")
+    else:
+        z = max(zones, key=lambda q: (q.kind == "OB", q.created))
+        if not ((c[t] > o[t] and c[t] > z.bottom) if side == UP else (c[t] < o[t] and c[t] < z.top)):
+            out.append("retest_missing")
+        tol = p.entry_tol_atr * a
+        if (side == UP and c[t] > z.top + tol) or (side == DOWN and c[t] < z.bottom - tol):
+            out.append("entry_zone_invalid")
+    if p.require_discount:
+        rng = smc.dealing_range(external, t, h, lo)
+        if rng is None:
+            out.append("protected_swing_missing")
+        elif not _zone_ok(smc.zone_of(float(c[t]), rng), side, p):
+            out.append("entry_zone_invalid")
+    if sweep is not None:
+        entry = float(c[t])
+        stop = sweep.extreme - side * p.stop_buffer_atr * a
+        risk = side * (entry - stop)
+        if risk <= 0:
+            out.append("stop_invalid")
+        else:
+            tgt = next((x for x in smc.open_pools(pools, t, side, entry, df) if side * (x - entry) / risk >= p.min_rr),
+                       None)
+            if tgt is None and not p.allow_rr_fallback:
+                out.append("reward_target_invalid")
+            elif tgt is None and p.fallback_rr < p.min_rr:
+                out.append("risk_reward_too_low")
+    return list(dict.fromkeys(out))
 
 
 def latest(df: pd.DataFrame, htf: pd.DataFrame, g: Granularity, htf_g: Granularity, p: SMCParams = SMCParams(),

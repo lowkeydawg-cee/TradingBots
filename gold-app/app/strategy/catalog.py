@@ -24,6 +24,7 @@ from app.risk.news_blackout import NewsBlackout
 from app.settings import ROOT
 from app.strategy import gold_breakout
 from app.strategy.regime import regimes
+from app.strategy.smc import concepts as smc_concepts
 from app.strategy.smc import strategy as smc_strategy
 
 COLUMNS = ["decision", "entry", "stop", "target", "atr"]
@@ -102,11 +103,40 @@ def mean_reversion(df: pd.DataFrame, htf: pd.DataFrame, g: Granularity, htf_g: G
     return out
 
 
-# --- 4. SMC structure and liquidity --------------------------------------------------------------------------------
+# --- 4. SMC structure and liquidity: strict (the original rules) and balanced (documented relaxations) ------------
 def smc(df: pd.DataFrame, htf: pd.DataFrame, g: Granularity, htf_g: Granularity, p: smc_strategy.SMCParams,
         blackout: NewsBlackout | None = None) -> pd.DataFrame:
     dec, _ = smc_strategy.analyze(df, htf, g, htf_g, p, blackout, detail_for="none")
     return dec[COLUMNS]
+
+
+def smc_balanced(df: pd.DataFrame, htf: pd.DataFrame, g: Granularity, htf_g: Granularity, p: smc_strategy.SMCParams,
+                 blackout: NewsBlackout | None = None) -> pd.DataFrame:
+    dec, _ = smc_strategy.analyze(df, htf, g, htf_g, p, blackout, detail_for="none",
+                                  strategy_id=smc_strategy.BALANCED_ID)
+    return dec[COLUMNS]
+
+
+# smc_balanced_v1: every relaxation is objective and listed in docs/smc.md ("Balanced version"). Nothing else changes:
+# same sessions, higher-timeframe bias rule, news rule, volatility and data-gap filters, stop rule and costs.
+BALANCED = smc_strategy.SMCParams(setup_window=48, min_rr=1.5, fallback_rr=1.5, discount_mode="not_opposite",
+                                  retest_mode="any_touch")
+
+
+# --- 5. EMA + ATR benchmark: simple and transparent, under the same session and news rules as SMC -------------------
+class BenchmarkParams(EMAParams):
+    sessions: tuple[str, ...] = ("london", "new_york")      # intraday only; daily candles have no session
+
+
+def ema_atr_benchmark(df: pd.DataFrame, htf: pd.DataFrame, g: Granularity, htf_g: Granularity, p: BenchmarkParams,
+                      blackout: NewsBlackout | None = None) -> pd.DataFrame:
+    """The EMA trend rules (20/50 cross with the 200 EMA, 2 ATR stop, 2R target), taken only inside the London and
+    New York sessions on intraday candles, like SMC. News windows are applied by the comparison for everyone."""
+    out = ema_trend(df, htf, g, htf_g, p, blackout)
+    if g is not Granularity.D:
+        ok = smc_concepts.in_sessions(df.index, p.sessions)
+        out.loc[~ok, ["decision", "entry"]] = [Decision.NO_TRADE.value, np.nan]
+    return out
 
 
 @dataclass
@@ -124,12 +154,24 @@ def registry_info(path: Path = REGISTRY_FILE) -> dict[str, dict[str, Any]]:
     return {s["id"]: s for s in data.get("strategies", [])}
 
 
+MEASURED = ("smc_strict_v1", "smc_balanced_v1", "ema_atr_benchmark_v1")    # the three versions under measurement
+
+
+def get(strategy_id: str) -> StrategySpec:
+    for s in all_strategies():
+        if s.id == strategy_id:
+            return s
+    raise KeyError(strategy_id)
+
+
 def all_strategies() -> list[StrategySpec]:
     info = registry_info()
     BP, SP = gold_breakout.BreakoutParams, smc_strategy.SMCParams
     specs = [
-        StrategySpec("smc_liquidity", smc_strategy.VERSION, smc, SP(),
-                     [SP(), SP(require_discount=False), SP(min_rr=1.5), SP(sessions=("asia", "london", "new_york"))]),
+        # strict = the original rules and nothing else: validation has no looser candidates to pick from
+        StrategySpec(smc_strategy.STRATEGY_ID, smc_strategy.VERSION, smc, SP(), [SP()]),
+        StrategySpec(smc_strategy.BALANCED_ID, "1.0.0", smc_balanced, BALANCED, [BALANCED]),
+        StrategySpec("ema_atr_benchmark_v1", "1.0.0", ema_atr_benchmark, BenchmarkParams(), [BenchmarkParams()]),
         StrategySpec("ema_trend", "1.0.0", ema_trend, EMAParams(),
                      [EMAParams(), EMAParams(fast=10, slow=30), EMAParams(stop_atr=3.0)]),
         StrategySpec("vol_breakout", "1.0.0", breakout, BP(),

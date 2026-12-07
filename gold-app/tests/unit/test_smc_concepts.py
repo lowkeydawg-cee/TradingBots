@@ -258,7 +258,7 @@ def test_a_complete_setup_carries_every_output_field(h1: pd.DataFrame) -> None:
         assert p.order_block or p.fair_value_gap
         assert p.entry_zone and p.invalidation and p.confidence in ("low", "medium", "high")
         assert p.structure_state["htf_bias"] in ("bullish", "bearish")
-        assert p.strategy == "smc_liquidity" and p.version
+        assert p.strategy == "smc_strict_v1" and p.version
     trades = dec[dec["decision"] != "NO_TRADE"]
     assert len(trades) == len(props)
 
@@ -278,7 +278,8 @@ def test_latest_reports_not_enough_data() -> None:
 # --- comparison harness -----------------------------------------------------------------------------------------
 def test_catalog_versions_match_the_registry() -> None:
     ids = [s.id for s in catalog.all_strategies()]
-    assert ids == ["smc_liquidity", "ema_trend", "vol_breakout", "mean_reversion"]
+    assert ids == ["smc_strict_v1", "smc_balanced_v1", "ema_atr_benchmark_v1", "ema_trend", "vol_breakout",
+                   "mean_reversion"]
     assert all(s.info.get("known_weaknesses") for s in catalog.all_strategies())
 
 

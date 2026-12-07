@@ -37,7 +37,7 @@ def test_every_strategy_gets_a_scoreboard_row(setup) -> None:  # type: ignore[no
     assert out == {"strategies": 4, "alerts": 0}
     snap = league.latest_snapshot(paths["snapshot"])
     ids = {r["id"] for r in snap["rows"]}
-    assert ids == {"smc_liquidity", "ema_trend", "vol_breakout", "mean_reversion"}
+    assert ids == {"ema_atr_benchmark_v1", "ema_trend", "vol_breakout", "mean_reversion"}   # no SMC on daily
     start = pd.Timestamp(cfg(df)["start"], tz="UTC")
     for r in snap["rows"]:
         assert r["status"] in ("ready", "proving", "benched") and r["needed"] == 30

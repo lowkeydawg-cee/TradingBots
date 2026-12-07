@@ -64,3 +64,35 @@ class Regime(StrEnum):
     RANGE = "RANGE"
     VOLATILE = "VOLATILE"
     UNKNOWN = "UNKNOWN"
+
+
+class DecisionState(StrEnum):
+    """The exact outcome of one decision pass. Data problems are never reported as an ordinary NO_TRADE."""
+
+    NO_TRADE_SETUP = "NO_TRADE_SETUP"              # data fine, the rules were not met
+    NO_TRADE_RISK = "NO_TRADE_RISK"                # a setup, refused by the risk engine
+    NO_TRADE_NEWS = "NO_TRADE_NEWS"                # inside a news blackout window
+    NO_TRADE_SESSION = "NO_TRADE_SESSION"          # outside the allowed trading sessions
+    DATA_UNAVAILABLE = "DATA_UNAVAILABLE"          # no candles, a gap, a provider error or sources disagree
+    DATA_STALE = "DATA_STALE"                      # the newest candle is too old while the market is open
+    SYSTEM_PAUSED = "SYSTEM_PAUSED"                # paused from the dashboard
+    CANDIDATE_TRADE = "CANDIDATE_TRADE"            # rules and risk passed; no demo order (research or single source)
+    PAPER_TRADE_APPROVED = "PAPER_TRADE_APPROVED"  # a demo order was filled
+    PAPER_TRADE_REJECTED = "PAPER_TRADE_REJECTED"  # the demo executor refused the order
+
+
+class DataStatus(StrEnum):
+    OK = "OK"
+    DEGRADED = "DEGRADED"              # usable, but something is off (e.g. the second source failed)
+    STALE = "STALE"
+    UNAVAILABLE = "UNAVAILABLE"
+    MARKET_CLOSED = "MARKET_CLOSED"    # weekend or daily break: old candles are expected
+
+
+class WorkerStatus(StrEnum):
+    RUNNING = "RUNNING"
+    PAUSED_STALE_DATA = "PAUSED_STALE_DATA"
+    PAUSED_BROKER_ERROR = "PAUSED_BROKER_ERROR"
+    PAUSED_MANUAL = "PAUSED_MANUAL"
+    STOPPED = "STOPPED"
+    RECOVERING = "RECOVERING"

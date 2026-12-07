@@ -51,6 +51,10 @@ class Settings(BaseSettings):
     database_url: str = Field(default="postgresql+psycopg://gold:gold@localhost:5432/gold", alias="DATABASE_URL")
     market_data_source: Literal["yahoo", "oanda", "csv"] = Field(default="yahoo", alias="MARKET_DATA_SOURCE")
     market_data_csv: str = Field(default="", alias="MARKET_DATA_CSV")
+    # Optional second price source, used only to cross-check the first. Empty = single-source mode (research only,
+    # no demo orders). stooq = daily spot gold (daily candles only); csv = SECONDARY_MARKET_DATA_CSV.
+    secondary_market_data_source: Literal["", "stooq", "csv"] = Field(default="", alias="SECONDARY_MARKET_DATA_SOURCE")
+    secondary_market_data_csv: str = Field(default="", alias="SECONDARY_MARKET_DATA_CSV")
     executor: Literal["paper", "oanda_practice"] = Field(default="paper", alias="EXECUTOR")
     granularity: Granularity = Field(default=Granularity.D, alias="GRANULARITY")
 
@@ -69,6 +73,8 @@ class Settings(BaseSettings):
     dashboard_password: SecretStr = Field(default=SecretStr(""), alias="GOLD_APP_PASSWORD")
     ntfy_topic: SecretStr = Field(default=SecretStr(""), alias="NTFY_TOPIC")
     ntfy_server: str = Field(default="https://ntfy.sh", alias="NTFY_SERVER")
+    # optional: Claude for written explanations (weekly report, referee explanation, data incidents). Never per candle.
+    anthropic_api_key: SecretStr = Field(default=SecretStr(""), alias="ANTHROPIC_API_KEY")
     sibling_env: Path = Field(default=ROOT.parent / "pairs-bot" / ".env", alias="SIBLING_ENV")
 
     def model_post_init(self, __context: object) -> None:
@@ -105,11 +111,14 @@ class Settings(BaseSettings):
         db = urlparse(self.database_url)
         return {"mode": self.mode.value, "demo_trading": self.demo_confirmed, "trading_enabled": self.trading_enabled,
                 "orders_allowed": self.orders_allowed, "executor": self.executor,
-                "market_data_source": self.market_data_source, "granularity": self.granularity.value,
+                "market_data_source": self.market_data_source,
+                "secondary_market_data_source": self.secondary_market_data_source or None,
+                "granularity": self.granularity.value,
                 "database": f"{db.scheme}://{db.hostname or ''}{db.path}",
                 "oanda_token_set": bool(self.oanda_demo_token.get_secret_value()),
                 "password_set": bool(self.dashboard_password.get_secret_value()),
-                "phone_alerts": bool(self.ntfy_topic.get_secret_value())}
+                "phone_alerts": bool(self.ntfy_topic.get_secret_value()),
+                "llm_key_set": bool(self.anthropic_api_key.get_secret_value())}
 
 
 def validate_startup(s: Settings) -> Settings:
@@ -128,6 +137,8 @@ def validate_startup(s: Settings) -> Settings:
             raise ConfigurationError("EXECUTOR=oanda_practice needs OANDA_DEMO_TOKEN and OANDA_DEMO_ACCOUNT_ID")
     if s.market_data_source == "csv" and not s.market_data_csv:
         raise ConfigurationError("MARKET_DATA_SOURCE=csv needs MARKET_DATA_CSV")
+    if s.secondary_market_data_source == "csv" and not s.secondary_market_data_csv:
+        raise ConfigurationError("SECONDARY_MARKET_DATA_SOURCE=csv needs SECONDARY_MARKET_DATA_CSV")
     return s
 
 

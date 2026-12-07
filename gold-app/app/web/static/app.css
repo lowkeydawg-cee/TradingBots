@@ -155,3 +155,9 @@ th { color: var(--muted); font-weight: 600; font-size: 12.5px; }
         border-radius: 50%; animation: s .8s linear infinite; vertical-align: -2px; margin-right: 6px; }
 @keyframes s { to { transform: rotate(360deg); } }
 .nowrap { white-space: nowrap; }
+
+/* Signals tab: rejection bars */
+.bars { display: grid; gap: 6px; margin: 10px 0; }
+.bar-row { display: grid; grid-template-columns: minmax(120px, 1.2fr) 2fr auto; gap: 10px; align-items: center; font-size: 13px; }
+.bar-row .progress { margin: 0; }
+@media (max-width: 560px) { .bar-row { grid-template-columns: 1fr auto; } .bar-row .progress { grid-column: 1 / -1; } }

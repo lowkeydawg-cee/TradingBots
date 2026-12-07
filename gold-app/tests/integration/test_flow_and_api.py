@@ -37,13 +37,25 @@ def _approved_cut(candles: pd.DataFrame, make_container, tmp_path: Path):  # typ
     pytest.skip("synthetic data produced no approvable trade")
 
 
-def test_full_paper_flow(candles, make_container, tmp_path) -> None:  # type: ignore[no-untyped-def]
+def test_single_source_paper_mode_is_research_only(candles, make_container, tmp_path) -> None:  # type: ignore[no-untyped-def]
     path, now, q = _approved_cut(candles, make_container, tmp_path)
     c = make_container(provider=CsvProvider(path, 0.35, Granularity.D), TRADING_MODE="paper", DEMO_TRADING="true",
                        TRADING_ENABLED=True)
+    market_worker.run_once(c)
+    out = signal_worker.run_once(c, now, q, assumed=False)
+    assert out["decision"] in ("BUY", "SELL") and out["risk"]["approved"]
+    assert out["state"] == "CANDIDATE_TRADE" and out["order"] is None and out["single_source"] is True
+    assert c.executor.open_positions() == []  # type: ignore[union-attr]
+
+
+def test_full_paper_flow(candles, make_container, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    path, now, q = _approved_cut(candles, make_container, tmp_path)
+    c = make_container(provider=CsvProvider(path, 0.35, Granularity.D), TRADING_MODE="paper", DEMO_TRADING="true",
+                       TRADING_ENABLED=True, secondary=CsvProvider(path, 0.35, Granularity.D))
     assert market_worker.run_once(c)["stored"] > 0
     out = signal_worker.run_once(c, now, q, assumed=False)
     assert out["decision"] in ("BUY", "SELL") and out["risk"]["approved"], out
+    assert out["state"] == "PAPER_TRADE_APPROVED" and out["single_source"] is False
     assert out["order"]["status"] == "FILLED"
     assert len(c.executor.open_positions()) == 1  # type: ignore[union-attr]
     # the same candle is never decided (or traded) twice
@@ -68,7 +80,8 @@ def test_stale_data_gives_no_trade(make_container) -> None:  # type: ignore[no-u
     c = make_container(TRADING_MODE="paper", DEMO_TRADING="true", TRADING_ENABLED=True)
     market_worker.run_once(c)
     out = signal_worker.run_once(c)          # synthetic candles end in January 2026: far too old
-    assert out["decision"] == "NO_TRADE" and out["order"] is None
+    assert out["state"] == "DATA_STALE" and out["decision"] is None      # a data problem, not a NO_TRADE
+    assert c.executor.open_positions() == []  # type: ignore[union-attr]
 
 
 @pytest.fixture
@@ -87,8 +100,11 @@ def test_api_endpoints(client: TestClient) -> None:
     assert len(client.get("/market/candles?limit=10").json()) == 10
     assert client.get("/market/quote").status_code == 200
     run = client.post("/signals/run").json()
-    assert run["status"] in ("decided", "already decided")
-    assert client.get("/signals").json()
+    assert run["status"] == "data" and run["state"] == "DATA_STALE"      # the test candles are months old
+    assert h["data_quality"]["status"] == "STALE" and h["data_quality"]["single_source"] is True
+    assert h["data_quality"]["message"] == "Single-source mode: research only. Paper execution disabled."
+    assert client.get("/api/decision-states").json()["states"][0]["state"] == "DATA_STALE"
+    assert client.get("/signals").status_code == 200       # nothing journaled: a data block is not a decision
     assert client.get("/trades/orders").json() == []
     assert client.get("/trades/positions").json() == []
     assert client.get("/reports/performance").status_code == 200

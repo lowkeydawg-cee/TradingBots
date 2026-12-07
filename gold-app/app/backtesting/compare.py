@@ -126,6 +126,7 @@ def measure(r: BacktestResult, df: pd.DataFrame, g: Granularity, balance: float,
     rank = percentile_rank(atr(df) / df["close"], 500).reindex(sig).to_numpy()
     reg = regimes(df).reindex(sig).to_numpy()
     m["by_direction"] = _group(t, t["side"])
+    m["by_month"] = _group(t, pd.Series(sig.tz_convert("UTC").strftime("%Y-%m"), index=t.index))
     m["by_session"] = _group(t, pd.Series([session_of(x) for x in sig], index=t.index)) \
         if g in (Granularity.M15, Granularity.H1, Granularity.H4) else {}
     m["by_volatility"] = _group(t, pd.Series(np.where(np.isnan(rank), "unknown", np.where(
@@ -232,6 +233,9 @@ def compare(df: pd.DataFrame, g: Granularity, limits: RiskLimits, instrument: In
         r.trades = r.trades[r.trades["signal_time"] >= t_oos].reset_index(drop=True)
         assert_fills_after_signals(r.trades)
         oos = measure(r, oos_df, g, balance, blackout)
+        r2 = _run(spec, oos_df, g, chosen, limits, instrument, costs.scaled(2.0), blackout, t_oos, balance)
+        r2.trades = r2.trades[r2.trades["signal_time"] >= t_oos].reset_index(drop=True)
+        oos_2x = measure(r2, oos_df, g, balance)
         la = lookahead_ok(spec, df, g, chosen)
         wf = walk_forward(spec, df, g, limits, instrument, costs, blackout, balance, walk_folds, min_val_trades)
         entry = {"id": spec.id, "version": spec.version, "description": spec.info.get("description", ""),
@@ -241,7 +245,9 @@ def compare(df: pd.DataFrame, g: Granularity, limits: RiskLimits, instrument: In
                  "training": train, "validation": val_runs[best],
                  "validation_all_candidates": {str(k): {"trades": v.get("trades"), "expectancy_r": v.get(
                      "expectancy_r")} for k, v in val_runs.items()},
-                 "out_of_sample": oos, "walk_forward": wf, "lookahead_check": "passed" if la else "FAILED",
+                 "out_of_sample": oos, "out_of_sample_double_costs": _brief(oos_2x),
+                 "data_gap_share": gap_share(r.trades, df, g), "walk_forward": wf,
+                 "lookahead_check": "passed" if la else "FAILED",
                  "acceptance": accept(oos, rules, la)}
         report["strategies"].append(entry)
     return report
@@ -274,6 +280,17 @@ def walk_forward(spec: StrategySpec, df: pd.DataFrame, g: Granularity, limits: R
     return {"folds": rows, "trades": trades, "pnl": round(pnl, 2),
             "expectancy_r": round(float(np.mean(all_r)), 3) if all_r else None,
             "profitable_folds": sum(1 for x in rows if x["pnl"] > 0)}
+
+
+def gap_share(trades: pd.DataFrame, df: pd.DataFrame, g: Granularity, window: int = 48) -> float | None:
+    """Share of trades whose signal came within `window` candles after a missing candle: how much the results lean
+    on broken data."""
+    if not len(trades):
+        return None
+    from app.strategy.smc.strategy import _gaps
+    gap = pd.Series(_gaps(pd.DatetimeIndex(df.index), g.seconds).astype(int), index=df.index)
+    near = gap.rolling(window, min_periods=1).max() > 0
+    return round(float(near.reindex(pd.DatetimeIndex(trades["signal_time"])).fillna(False).mean()), 3)
 
 
 def _trim(r: BacktestResult, start: pd.Timestamp) -> BacktestResult:

@@ -33,7 +33,8 @@ log = get_logger("league")
 CONFIG = ROOT / "config" / "league.yaml"
 SNAPSHOT = ROOT / "data" / "league.json"
 ALERTED = ROOT / "data" / "league_alerts.json"
-NAMES = {"smc_liquidity": "Smart Money", "ema_trend": "EMA trend", "vol_breakout": "Breakout",
+NAMES = {"smc_strict_v1": "Smart Money (strict)", "smc_balanced_v1": "Smart Money (balanced)",
+         "ema_atr_benchmark_v1": "EMA benchmark", "ema_trend": "EMA trend", "vol_breakout": "Breakout",
          "mean_reversion": "Mean reversion"}
 TF = {"M5": "5 min", "M15": "15 min", "H1": "1 hour", "H4": "4 hours", "D": "daily"}
 
@@ -111,14 +112,15 @@ def forming(spec: StrategySpec, g: Granularity, df: pd.DataFrame, c: Container) 
         return (f"{spec.id}:{g.value}:form:{side}:{lvl:.2f}", f"Gold getting close: Breakout {side}, {TF[g.value]}",
                 f"Gold {close:,.2f} is within a quarter ATR of the breakout level {lvl:,.2f}. A {TF[g.value]} candle "
                 f"closing {word} it would be a {side} signal. Nothing to do yet.")
-    if spec.id == "smc_liquidity":
+    if spec.id.startswith("smc_"):
         htf, hg = comparison.htf_for(df, g)
         p = smc_strategy.latest(df, htf, g, hg, spec.params, c.blackout)
         if not p.reason_codes or p.reason_codes[-1] != "NO_ZONE_RETEST" or not p.liquidity_event:
             return None
         side = "BUY" if p.structure_state.get("htf_bias") == "bullish" else "SELL"
         ev = p.liquidity_event
-        return (f"{spec.id}:{g.value}:form:{ev['bar_time']}", f"Gold setup forming: Smart Money {side}, {TF[g.value]}",
+        return (f"{spec.id}:{g.value}:form:{ev['bar_time']}",
+                f"Gold setup forming: {NAMES.get(spec.id, spec.id)} {side}, {TF[g.value]}",
                 f"{ev['type'].capitalize()} at {ev['level']:,.2f}, then the structure broke in the "
                 f"{'bullish' if side == 'BUY' else 'bearish'} direction. Waiting for price to come back into an "
                 "order block or fair value gap with a confirming candle. Nothing to do yet.")
@@ -167,6 +169,8 @@ def run_once(c: Container, now: datetime | None = None, cfg: dict[str, Any] | No
         fresh = now - (last_t + pd.Timedelta(seconds=g.seconds)).to_pydatetime() <= pd.Timedelta(
             seconds=g.seconds + 6 * 3600).to_pytimedelta()
         for spec in specs:
+            if spec.id.startswith("smc_") and g is Granularity.D:   # no higher timeframe above daily: never trades
+                continue
             try:
                 rec = standings(spec, df, g, c, start, cfg, rules)
             except Exception as exc:  # one strategy failing must not stop the others

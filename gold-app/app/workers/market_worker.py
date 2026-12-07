@@ -20,8 +20,9 @@ def run_once(c: Container, granularity: Granularity | None = None, count: int = 
         n = c.candles.refresh(g, count)
     except Exception as exc:  # network trouble: keep the old candles; the freshness checks will stop trading
         log.warning("candle_refresh_failed", granularity=g.value, error=f"{type(exc).__name__}: {exc}"[:300])
-        return {"granularity": g.value, "stored": 0, "error": type(exc).__name__}
-    return {"granularity": g.value, "stored": n}
+        return {"granularity": g.value, "stored": 0, "error": type(exc).__name__,
+                "secondary": c.candles.refresh_secondary(g)}
+    return {"granularity": g.value, "stored": n, "secondary": c.candles.refresh_secondary(g)}
 
 
 # Yahoo only serves about 60 days of 5- and 15-minute gold candles (and about 2 years of hourly). Storing them every

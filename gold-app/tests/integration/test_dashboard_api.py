@@ -117,10 +117,11 @@ def test_smc_view_and_strategy_comparison(local: TestClient, monkeypatch, tmp_pa
     monkeypatch.setattr(comparison, "VERSIONS_DIR", tmp_path)
     p = local.post("/api/smc?granularity=H1").json()["proposal"]
     assert p["decision"] in ("BUY", "SELL", "NO_TRADE") and p["advice_only"] and p["reason_codes"]
-    assert p["strategy"] == "smc_liquidity" and p["timeframe"] == "H1" and p["htf_timeframe"] == "H4"
+    assert p["strategy"] == "smc_strict_v1" and p["timeframe"] == "H1" and p["htf_timeframe"] == "H4"
     assert local.post("/api/smc?granularity=D").status_code == 400
     rep = local.post("/api/compare?granularity=H1&source=auto").json()
-    assert [s["id"] for s in rep["strategies"]] == ["smc_liquidity", "ema_trend", "vol_breakout", "mean_reversion"]
+    assert [s["id"] for s in rep["strategies"]] == ["smc_strict_v1", "smc_balanced_v1", "ema_atr_benchmark_v1",
+                                                    "ema_trend", "vol_breakout", "mean_reversion"]
     assert rep["verdict"] and rep["benchmark_buy_and_hold"]
     assert local.get("/api/compare/latest").json()["id"] == rep["id"]
-    assert len(list(tmp_path.glob("*.json"))) == 4
+    assert len(list(tmp_path.glob("*.json"))) == 6

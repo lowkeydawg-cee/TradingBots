@@ -1,0 +1,19 @@
+# Data-quality thresholds (app/market_data/quality_service.py). Ages and gaps are measured in hours the gold market
+# is OPEN (COMEX: Sunday 18:00 to Friday 17:00 New York time, with a daily break 17:00-18:00), so a weekend or the
+# daily break never counts as stale or missing.
+#
+# stale_after_open_hours: the newest candle may close at most this many open-market hours ago.
+# gap_open_hours: a hole of at least this many open-market hours inside the recent window = DATA_UNAVAILABLE.
+# recent_bars: how far back the gap check looks (bars of that timeframe).
+# history_bars: fewer stored candles than this = DATA_UNAVAILABLE (insufficient history).
+timeframes:
+  M5:  {stale_after_open_hours: 0.5, gap_open_hours: 0.5, recent_bars: 48, history_bars: 300}
+  M15: {stale_after_open_hours: 1.0, gap_open_hours: 1.0, recent_bars: 32, history_bars: 300}
+  H1:  {stale_after_open_hours: 3.0, gap_open_hours: 2.0, recent_bars: 12, history_bars: 300}
+  H4:  {stale_after_open_hours: 9.0, gap_open_hours: 8.0, recent_bars: 6, history_bars: 250}
+  D:   {stale_after_open_hours: 48.0, gap_open_hours: 46.0, recent_bars: 5, history_bars: 250}
+# Two sources: the newest common close may differ by at most this fraction. Futures (Yahoo GC=F) trade above spot
+# by the carry, often 0.5-1%, so the default is loose; anything beyond it means one source is wrong.
+max_source_disagreement: 0.02
+# Provider errors in a row before the source counts as unavailable (one blip is retried on the next pass).
+max_consecutive_errors: 3

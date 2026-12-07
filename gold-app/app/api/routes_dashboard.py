@@ -70,6 +70,14 @@ def _ts(value: Any) -> pd.Timestamp:
     return t.tz_localize("UTC") if t.tzinfo is None else t
 
 
+def _latest_state(c: Container) -> dict[str, Any] | None:
+    from app.storage.reliability import DecisionStates
+    with session_scope(c.sessions) as s:
+        r = DecisionStates(s).last()
+        return None if r is None else {"state": r.state, "checked_at": str(r.checked_at), "reasons": r.reasons[:3],
+                                       "data_status": r.data_status}
+
+
 def _gran(value: str | None, c: Container) -> Granularity:
     try:
         return Granularity(value) if value else c.settings.granularity
@@ -117,6 +125,7 @@ def overview(c: Container = Depends(container)) -> dict[str, Any]:
                   "max_daily_loss": c.limits.max_daily_loss_usd, "max_trades": c.limits.max_trades_per_day},
         "news": {"active": window.name if window else None, "upcoming": _next_windows(c, now)},
         "latest_decision": latest[0] if latest else None,
+        "latest_state": _latest_state(c),
         "performance": paper_performance(c.sessions, c.settings.paper_starting_balance),
         "evidence": finish_line(c.sessions),
         "alerts": {"enabled": c.notifier.enabled, "recent": [t for t, _ in c.notifier.sent[-5:]]},

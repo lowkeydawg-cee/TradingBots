@@ -1,0 +1,17 @@
+# Claude usage (app/llm/client.py). The model is NEVER called per candle or per tick, and nothing it writes can
+# place, change or approve a trade. Without a key, or when a call fails, the deterministic system carries on.
+enabled: true
+model: claude-opus-5-5
+effort: medium
+max_output_tokens: 4000
+price_per_mtok: {input: 4.0, output: 20.0}     # USD, for the cost column of llm_calls
+max_calls_per_day: 12                          # all purposes together
+# The only reasons to call it, each with a minimum gap between calls (hours) and a prompt version.
+purposes:
+  strategy_design_review:   {min_gap_hours: 24,  prompt_version: design-v1}
+  rejection_report:         {min_gap_hours: 24,  prompt_version: rejections-v1}
+  unusual_loss:             {min_gap_hours: 6,   prompt_version: loss-v1}
+  weekly_report:            {min_gap_hours: 144, prompt_version: weekly-v1}
+  data_quality_incident:    {min_gap_hours: 6,   prompt_version: data-incident-v1}
+  strategy_drift:           {min_gap_hours: 24,  prompt_version: drift-v1}
+  version_comparison:       {min_gap_hours: 24,  prompt_version: referee-explain-v1}
