@@ -18,7 +18,8 @@ from app.market_data.base import OHLCV, MarketDataProvider, closed_only, http_re
 
 URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
 # granularity -> (yahoo interval, history range, resample to)
-PLAN = {Granularity.M5: ("5m", "60d"), Granularity.M15: ("15m", "60d"),
+PLAN = {Granularity.M5: ("5m", "60d"), Granularity.M10: ("5m", "60d"), Granularity.M15: ("15m", "60d"),
+        Granularity.M30: ("30m", "60d"),
         Granularity.H1: ("1h", "730d"), Granularity.H4: ("1h", "730d"),
         Granularity.D: ("1d", "10y")}
 
@@ -69,6 +70,11 @@ class YahooGold(MarketDataProvider):
             hourly = self._with_recent(parse_chart(self._get(interval, rng), Granularity.H1), Granularity.H1,
                                        interval)
             return closed_only(resample(hourly, Granularity.H4), Granularity.H4)
+        if granularity is Granularity.M10:         # Yahoo has no 10-minute bars: two complete 5-minute candles each
+            from app.backtesting.aggregation import aggregate
+
+            m5 = self._with_recent(parse_chart(self._get(interval, rng), Granularity.M5), Granularity.M5, interval)
+            return aggregate(m5, Granularity.M10).candles
         return self._with_recent(parse_chart(self._get(interval, rng), granularity), granularity, interval)
 
     def _with_recent(self, df: pd.DataFrame, granularity: Granularity, interval: str) -> pd.DataFrame:

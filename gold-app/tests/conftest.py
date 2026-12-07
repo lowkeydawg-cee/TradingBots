@@ -31,6 +31,14 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(k, raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _no_paper_hold(monkeypatch: pytest.MonkeyPatch) -> None:
+    """config/data_quality.yaml holds paper entries until the timeframe evaluation is done. Tests of the order path
+    switch the hold off; test_timeframe_experiment.py proves the hold itself."""
+    from app.market_data import quality_service
+    monkeypatch.setattr(quality_service, "HOLD_ENABLED", False)
+
+
 @pytest.fixture
 def make_settings(tmp_path: Path) -> Callable[..., Settings]:
     def _make(**kw: Any) -> Settings:

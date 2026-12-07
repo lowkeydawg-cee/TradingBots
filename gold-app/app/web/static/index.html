@@ -180,6 +180,20 @@
       <div id="ref"></div>
     </div>
     <div class="panel">
+      <h2>Timeframe experiment</h2>
+      <p class="muted">One five-minute dataset from one provider, built into 5, 10, 15, 30 and 60-minute candles. Every
+        strategy runs on every timeframe with the same dates, costs, risk, news and session rules. Ranked on unseen data
+        only. Standalone and top-down are separate. Evidence labels are not proof of future profit.</p>
+      <div class="panel-head">
+        <div class="seg" id="expMode"><button data-m="standalone" class="on">Standalone</button><button data-m="top_down">Top-down</button></div>
+        <div class="row">
+          <button class="btn" id="btnExperiment" title="Runs the whole experiment on the stored and downloaded five-minute candles">Run experiment</button>
+          <a class="btn" href="/api/experiment" target="_blank" rel="noopener">JSON</a>
+        </div>
+      </div>
+      <div id="exp"></div>
+    </div>
+    <div class="panel">
       <h2>Decision states</h2>
       <div id="states"></div>
     </div>

@@ -36,7 +36,7 @@ ALERTED = ROOT / "data" / "league_alerts.json"
 NAMES = {"smc_strict_v1": "Smart Money (strict)", "smc_balanced_v1": "Smart Money (balanced)",
          "ema_atr_benchmark_v1": "EMA benchmark", "ema_trend": "EMA trend", "vol_breakout": "Breakout",
          "mean_reversion": "Mean reversion"}
-TF = {"M5": "5 min", "M15": "15 min", "H1": "1 hour", "H4": "4 hours", "D": "daily"}
+TF = {"M5": "5 min", "M10": "10 min", "M15": "15 min", "M30": "30 min", "H1": "1 hour", "H4": "4 hours", "D": "daily"}
 
 
 def load_config(path: Path = CONFIG) -> dict[str, Any]:

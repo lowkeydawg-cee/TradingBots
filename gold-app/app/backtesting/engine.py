@@ -29,9 +29,19 @@ from app.strategy.gold_breakout import BreakoutParams, signals
 class Costs:
     spread_usd: float = 0.35          # per ounce, round trip (half on entry, half on exit)
     slippage_usd: float = 0.10        # per ounce, on entry and on stops
+    commission_usd: float = 0.0       # per ounce, round trip (charged at exit)
+    financing_usd_per_day: float = 0.0    # per ounce per calendar day held (overnight financing / swap)
 
     def scaled(self, k: float) -> Costs:
-        return Costs(self.spread_usd * k, self.slippage_usd * k)
+        return Costs(self.spread_usd * k, self.slippage_usd * k, self.commission_usd * k,
+                     self.financing_usd_per_day * k)
+
+    def fees(self, units: float, entry_time: pd.Timestamp, exit_time: pd.Timestamp) -> float:
+        """Commission plus financing for one trade, in dollars (0 with the default costs)."""
+        if not (self.commission_usd or self.financing_usd_per_day):
+            return 0.0
+        days = max(0.0, (exit_time - entry_time).total_seconds() / 86_400)
+        return units * (self.commission_usd + self.financing_usd_per_day * days)
 
 
 @dataclass
@@ -125,7 +135,8 @@ def run_backtest(df: pd.DataFrame, granularity: Granularity, limits: RiskLimits,
                 exit_price, reason = c[i], "END_OF_TEST"
             if exit_price is not None:
                 exit_price -= s * half
-                pnl = round(s * (exit_price - pos["entry"]) * pos["units"], 2)
+                pnl = round(s * (exit_price - pos["entry"]) * pos["units"]
+                            - costs.fees(pos["units"], idx[pos["i"]], idx[i]), 2)
                 balance += pnl
                 _count(pnl, i)
                 trades.append((pos["signal_time"], idx[pos["i"]], idx[i], "BUY" if s > 0 else "SELL", pos["units"],
@@ -159,7 +170,7 @@ def run_backtest(df: pd.DataFrame, granularity: Granularity, limits: RiskLimits,
                     # a stop or target can be hit on the entry candle itself: check it now
                     if (lo[i] <= stop) if s > 0 else (h[i] >= stop):
                         exit_price = stop - s * (costs.slippage_usd + half)
-                        pnl = round(s * (exit_price - entry) * units, 2)
+                        pnl = round(s * (exit_price - entry) * units - costs.fees(units, idx[i], idx[i]), 2)
                         balance += pnl
                         _count(pnl, i)
                         trades.append((idx[i - 1], idx[i], idx[i], "BUY" if s > 0 else "SELL", units, entry,

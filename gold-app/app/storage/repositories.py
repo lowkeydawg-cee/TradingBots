@@ -43,8 +43,10 @@ class CandleRepository:
         return n
 
     def load(self, granularity: Granularity, start: datetime | None = None, end: datetime | None = None,
-             limit: int | None = None) -> pd.DataFrame:
+             limit: int | None = None, source: str | None = None) -> pd.DataFrame:
         q = select(CandleRow).where(CandleRow.instrument == INSTRUMENT, CandleRow.granularity == granularity.value)
+        if source is not None:                       # one provider only (never mix providers in one dataset)
+            q = q.where(CandleRow.source == source)
         if start is not None:
             q = q.where(CandleRow.time >= start)
         if end is not None:

@@ -563,7 +563,29 @@ async function loadSignals() {
   const [dq, wk, st, at, rf] = await Promise.all([api("/api/data-quality"), api("/api/worker"), api("/api/decision-states?n=25"),
     api("/api/attribution"), api("/api/referee")].map((p) => p.catch((e) => ({ error: e.message }))));
   renderDq(dq); renderWorker(wk, st); state.attr = at; state.ref = rf; renderAttr(); renderRef(); renderStates(st);
+  api("/api/experiment").then((x) => { state.exp = x; renderExp(); }).catch(() => {});
 }
+state.expMode = "standalone";
+const EVID_TONE = { exploratory: "no", preliminary: "MIXED", meaningful: "ok", "stronger evidence": "ok" };
+function renderExp() {
+  const x = state.exp || {};
+  if (!x.standalone) { $("#exp").innerHTML = `<p class="empty">${esc(x.note || x.error || "No experiment yet.")}</p>`; return; }
+  $$("#expMode button").forEach((b) => b.classList.toggle("on", b.dataset.m === state.expMode));
+  const f2 = (v) => v == null ? "—" : Number(v).toFixed(2), dq = x.data_quality || {}, rows = x[state.expMode].ranking;
+  $("#exp").innerHTML = `<p class="muted">${esc(x.source)} · ${esc((x.periods.start || "").slice(0, 10))} to ${esc((x.periods.end || "").slice(0, 10))} · unseen from ${esc((x.periods.out_of_sample_from || "").slice(0, 10))} · run ${when(x.created)}</p>
+    <p class="hint">Data: ${esc(dq.missing_m5_candles)} missing five-minute candles, ${esc(dq.stale_events)} stale stretches. Missing data is never counted as "no trade".</p>
+    <div class="tscroll"><table class="stack"><thead><tr><th>#</th><th>Strategy</th><th>Timeframes</th><th>Trades</th><th>Per trade</th><th>Profit factor</th><th>Worst drop</th><th>Months up</th><th>Evidence</th></tr></thead><tbody>
+    ${rows.map((r) => `<tr><td data-k="#">${r.rank}</td><td data-k="Strategy"><b>${esc(NAMES[r.strategy] || r.strategy)}</b></td><td data-k="Timeframes">${esc(r.combination)}</td>
+      <td data-k="Trades">${r.oos_trades}</td><td data-k="Per trade">${f2(r.oos_expectancy_r)}R</td><td data-k="Profit factor">${f2(r.oos_profit_factor)}</td>
+      <td data-k="Worst drop">${pct(r.oos_max_drawdown_pct)}</td><td data-k="Months up">${pct(r.profitable_months_pct)}</td>
+      <td data-k="Evidence"><span class="badge ${EVID_TONE[r.sample_size] ?? ""}">${esc(r.sample_size)}</span>${r.lookahead && r.lookahead !== "passed" ? `<div class="muted">look-ahead ${esc(r.lookahead)}</div>` : ""}</td></tr>`).join("")}
+    </tbody></table></div>
+    <ul class="hint">${x.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`;
+}
+$$("#expMode button").forEach((b) => b.onclick = () => { state.expMode = b.dataset.m; renderExp(); });
+$("#btnExperiment").addEventListener("click", (e) => withBusy(e.currentTarget, "Running…", async () => {
+  state.exp = await api("/api/experiment", { method: "POST" }); renderExp(); toast("Experiment done");
+}));
 function renderDq(q) {
   if (q.error) { $("#dq").innerHTML = `<p class="empty">${esc(q.error)}</p>`; return; }
   const rows = [["Source", q.source + (q.secondary ? " + " + q.secondary : " (only one)")], ["Last successful update", q.last_success_at ? when(q.last_success_at) : "—"],
