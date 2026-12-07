@@ -9,6 +9,7 @@ from typing import Any
 import httpx
 import pandas as pd
 import pytest
+from sqlalchemy.orm import Session
 
 from app.context import agreement, ideas, news, sentiment, verification
 from app.context.sources import AlphaVantageSource, ExecutionSource, PriceSource, SourceSnapshot, TwelveDataSource
@@ -184,6 +185,44 @@ def test_duplicate_news(make_container) -> None:  # type: ignore[no-untyped-def]
                           "established")
     news.ingest(c.sessions, [other], OPEN)
     assert all(r["verified"] for r in news.latest(c.sessions, "news") if "Gold slips" in r["title"])
+
+
+def test_news_insert_race_counts_as_duplicate(make_container) -> None:  # type: ignore[no-untyped-def]
+    """A second refresh that stores the same item first (worker vs dashboard) is a duplicate, not a 500."""
+    c = make_container()
+    a = news.NewsItem("event", "Federal Funds Rate", "Calendar", "", OPEN, "established")
+    real_get = Session.get
+
+    def stale_get(self, *args, **kw):  # type: ignore[no-untyped-def]
+        return None                    # the other refresh's row was not visible yet when this one looked
+
+    news.ingest(c.sessions, [a], OPEN)
+    Session.get = stale_get  # type: ignore[method-assign]
+    try:
+        res = news.ingest(c.sessions, [a], OPEN)
+    finally:
+        Session.get = real_get  # type: ignore[method-assign]
+    assert (res.added, res.duplicates) == (0, 1)
+    assert len(news.latest(c.sessions, "event")) == 1
+
+
+def test_calendar_is_not_fetched_too_often(make_container, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    c = make_container()
+    hits = {"cal": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        hits["cal"] += 1
+        return httpx.Response(200, json=[])
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    cfg = {"calendar": {"name": "Cal", "url": "https://cal.example", "reliability": "established",
+                        "countries": ["USD"], "impacts": ["High"], "min_gap_minutes": 60}, "feeds": []}
+    stamp = tmp_path / "stamp.txt"
+    assert news.refresh(c.sessions, client, OPEN, cfg, stamp)["sources"]["Cal"] == "ok"
+    second = news.refresh(c.sessions, client, OPEN + timedelta(minutes=10), cfg, stamp)
+    assert second["sources"]["Cal"].startswith("skipped") and hits["cal"] == 1
+    news.refresh(c.sessions, client, OPEN + timedelta(minutes=61), cfg, stamp)
+    assert hits["cal"] == 2
 
 
 def test_revised_economic_events(make_container) -> None:  # type: ignore[no-untyped-def]
