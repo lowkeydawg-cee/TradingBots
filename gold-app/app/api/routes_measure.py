@@ -114,3 +114,29 @@ def llm_calls(n: int = Query(20, ge=1, le=200), c: Container = Depends(container
                            "output_tokens": r.output_tokens, "cost_usd": r.cost_usd, "error": r.error[:200]}
                           for r in rows],
                 "key_set": bool(c.settings.anthropic_api_key.get_secret_value())}
+
+
+@router.get("/experiment")
+def experiment_latest() -> dict[str, Any]:
+    from app.backtesting import experiment
+    return experiment.latest() or {"note": "No timeframe experiment yet: press Run, or run "
+                                           "scripts/timeframe_experiment.py on the laptop."}
+
+
+@router.post("/experiment")
+def experiment_run(source: str = Query("both", pattern="^(both|stored)$"),
+                   lookahead: bool = True, c: Container = Depends(container)) -> dict[str, Any]:
+    """Runs the controlled multi-timeframe experiment (computes a report only; it cannot trade)."""
+    from app.backtesting import experiment
+    if not _heavy.acquire(blocking=False):
+        raise HTTPException(409, "a test is already running")
+    try:
+        m5, label = experiment.dataset(c, source)
+        try:
+            rep = experiment.run(m5, c.limits, c.instrument, c.blackout, label, check_lookahead=lookahead)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        experiment.save(rep)
+        return as_jsonable(rep)
+    finally:
+        _heavy.release()

@@ -33,6 +33,7 @@ from app.storage.database import session_scope
 CONFIG = ROOT / "config" / "data_quality.yaml"
 SINGLE_SOURCE_MESSAGE = "Single-source mode: research only. Paper execution disabled."
 NEW_YORK = ZoneInfo("America/New_York")
+HOLD_ENABLED = True          # tests switch this off to exercise the order path; the config decides in the app
 
 
 @lru_cache(maxsize=4)
@@ -129,6 +130,7 @@ class QualityStatus:
     problems: list[str] = field(default_factory=list)
     thresholds: dict[str, Any] = field(default_factory=dict)
     checked_at: str = ""
+    paper_entries_held: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -227,9 +229,15 @@ def evaluate(df: pd.DataFrame, g: Granularity, sessions: sessionmaker[Session] |
     else:
         q.status = DataStatus.OK.value
     q.problems = problems
-    q.paper_execution_allowed = bool(orders_allowed and not q.single_source and q.status in (
-        DataStatus.OK.value, DataStatus.MARKET_CLOSED.value))
-    if q.single_source:
+    hold = (cfg.get("hold_paper_entries") or {}) if HOLD_ENABLED else {}
+    q.paper_entries_held = bool(hold.get("active"))
+    q.paper_execution_allowed = bool(orders_allowed and not q.single_source and not q.paper_entries_held
+                                     and q.status in (DataStatus.OK.value, DataStatus.MARKET_CLOSED.value))
+    if q.paper_entries_held:
+        q.message = str(hold.get("reason") or "Paper entries are held.")
+        if q.single_source:
+            q.message += " " + SINGLE_SOURCE_MESSAGE
+    elif q.single_source:
         q.message = SINGLE_SOURCE_MESSAGE
     elif not q.paper_execution_allowed:
         q.message = f"Data {q.status.lower().replace('_', ' ')}: no demo orders."

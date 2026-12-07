@@ -8,7 +8,9 @@
 # history_bars: fewer stored candles than this = DATA_UNAVAILABLE (insufficient history).
 timeframes:
   M5:  {stale_after_open_hours: 0.5, gap_open_hours: 0.5, recent_bars: 48, history_bars: 300}
+  M10: {stale_after_open_hours: 0.75, gap_open_hours: 0.75, recent_bars: 36, history_bars: 300}
   M15: {stale_after_open_hours: 1.0, gap_open_hours: 1.0, recent_bars: 32, history_bars: 300}
+  M30: {stale_after_open_hours: 2.0, gap_open_hours: 1.5, recent_bars: 24, history_bars: 300}
   H1:  {stale_after_open_hours: 3.0, gap_open_hours: 2.0, recent_bars: 12, history_bars: 300}
   H4:  {stale_after_open_hours: 9.0, gap_open_hours: 8.0, recent_bars: 6, history_bars: 250}
   D:   {stale_after_open_hours: 48.0, gap_open_hours: 46.0, recent_bars: 5, history_bars: 250}
@@ -17,3 +19,8 @@ timeframes:
 max_source_disagreement: 0.02
 # Provider errors in a row before the source counts as unavailable (one blip is retried on the next pass).
 max_consecutive_errors: 3
+# Saint, 2026-12-07: keep paper entries disabled until the multi-timeframe evaluation (config/experiment.yaml) is
+# complete and reviewed. While active, the app still analyses and records CANDIDATE_TRADE, but places no demo order.
+hold_paper_entries:
+  active: true
+  reason: "Paper entries held until the multi-timeframe evaluation is complete."

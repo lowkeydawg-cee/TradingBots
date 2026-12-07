@@ -97,7 +97,8 @@ class CsvProvider(MarketDataProvider):
 
 def resample(df: pd.DataFrame, granularity: Granularity) -> pd.DataFrame:
     """Builds longer candles from shorter ones. Daily candles start at 00:00 UTC; 4-hour ones on the epoch grid."""
-    rule = {"M5": "5min", "M15": "15min", "H1": "1h", "H4": "4h", "D": "1D"}[granularity.value]
+    rule = {"M5": "5min", "M10": "10min", "M15": "15min", "M30": "30min", "H1": "1h", "H4": "4h",
+            "D": "1D"}[granularity.value]
     out = df.resample(rule, origin="epoch", label="left", closed="left").agg(
         {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"})
     return out.dropna(subset=["open", "high", "low", "close"])
