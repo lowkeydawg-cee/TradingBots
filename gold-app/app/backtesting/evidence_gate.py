@@ -65,6 +65,10 @@ def label(res: dict[str, Any], dq: dict[str, Any], gate: dict[str, Any]) -> dict
     se = stressed.get("expectancy_r")
     check("survives stressed costs", se is not None and se > 0, f"stressed {se}R per trade "
           f"({stressed.get('trades')} trades)")
+    if sc.get("entry_delay") is not None and (sc["entry_delay"].get("entry_delay_bars") or 0) > 0:
+        de = sc["entry_delay"].get("expectancy_r")
+        check("survives a one-candle entry delay", de is not None and de > 0,
+              f"delayed entry {de}R per trade ({sc['entry_delay'].get('trades')} trades)")
     top2 = ev.get("top2_share")
     check("not dependent on one or two trades", top2 is None or top2 <= gate["max_top2_share"],
           f"best two trades = {top2} of all winning R (limit {gate['max_top2_share']})")
@@ -88,8 +92,8 @@ def label(res: dict[str, Any], dq: dict[str, Any], gate: dict[str, Any]) -> dict
             reasons.append(f"look-ahead check did not run ({look})")
     elif n < gate["min_trades"]:
         word = EXPLORATORY
-    elif not all(ok[k] for k in ("survives stressed costs", "not dependent on one or two trades",
-                                 "not concentrated in one month")):
+    elif not all(ok.get(k, True) for k in ("survives stressed costs", "survives a one-candle entry delay",
+                                           "not dependent on one or two trades", "not concentrated in one month")):
         word = FRAGILE
     elif not ok["judged on the locked holdout"]:
         word = PRELIMINARY
