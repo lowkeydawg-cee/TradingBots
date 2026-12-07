@@ -57,6 +57,10 @@ def build_provider(s: Settings, instrument: Instrument) -> MarketDataProvider:
 
 def build_secondary(s: Settings, instrument: Instrument) -> MarketDataProvider | None:
     """The optional cross-check source. The strategies never see it; only the data-quality service does."""
+    if s.secondary_market_data_source == "twelvedata":
+        from app.market_data.twelvedata_adapter import TwelveDataGold
+
+        return TwelveDataGold(s.twelvedata_api_key.get_secret_value(), instrument.assumed_spread_usd)
     if s.secondary_market_data_source == "stooq":
         from app.market_data.stooq_adapter import StooqSpotGold
 
