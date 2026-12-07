@@ -30,6 +30,7 @@ import httpx
 import yaml
 from defusedxml import ElementTree
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.domain.models import NewsItemRow
@@ -137,8 +138,12 @@ def ingest(sessions: sessionmaker[Session], items: list[NewsItem], now: datetime
                               event_status=("released" if it.actual else "scheduled") if it.kind == "event" else "",
                               actual=it.actual, forecast=it.forecast, previous=it.previous, ai_summary="",
                               verified=it.reliability == "official", duplicates=0, revisions=[])
-            s.add(row)
-            s.flush()
+            try:                                       # another refresh (worker or dashboard) may store it first
+                with s.begin_nested():
+                    s.add(row)
+            except IntegrityError:
+                res.duplicates += 1
+                continue
             res.added += 1
             res.new_keys.append(k)
         _corroborate(s)
@@ -231,22 +236,48 @@ def feed_items(xml_text: str, name: str, reliability: str, limit: int = 30) -> l
     return out[:limit]
 
 
+CALENDAR_STAMP = ROOT / "data" / "context" / "calendar_fetched.txt"
+
+
+def _stamp_age(path: Path, now: datetime) -> float | None:
+    try:
+        return (now - datetime.fromisoformat(path.read_text().strip())).total_seconds()
+    except (OSError, ValueError):
+        return None
+
+
+def _write_stamp(path: Path, now: datetime) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(now.isoformat())
+    except OSError:
+        pass
+
+
 def refresh(sessions: sessionmaker[Session], client: httpx.Client | None = None,
-            now: datetime | None = None, cfg: dict[str, Any] | None = None) -> dict[str, Any]:
+            now: datetime | None = None, cfg: dict[str, Any] | None = None,
+            stamp: Path = CALENDAR_STAMP) -> dict[str, Any]:
     cfg = cfg or load_config()
     cl = client or httpx.Client(timeout=20, headers={"User-Agent": "gold-app/1.0 (research dashboard)"},
                                 follow_redirects=True)
     items: list[NewsItem] = []
     status: dict[str, str] = {}
     cal = cfg.get("calendar")
+    clock = now or datetime.now(UTC)
     if cal:
-        try:
-            r = cl.get(cal["url"])
-            r.raise_for_status()
-            items += calendar_items(r.json(), cal)
-            status[cal["name"]] = "ok"
-        except Exception as exc:  # a failing feed never stops the others
-            status[cal["name"]] = f"error: {type(exc).__name__}"
+        gap = float(cal.get("min_gap_minutes", 60)) * 60
+        age = _stamp_age(stamp, clock)
+        if age is not None and age < gap:      # the calendar refuses frequent calls; its data changes slowly
+            status[cal["name"]] = f"skipped: fetched {int(age // 60)} min ago"
+        else:
+            try:
+                r = cl.get(cal["url"])
+                r.raise_for_status()
+                items += calendar_items(r.json(), cal)
+                status[cal["name"]] = "ok"
+                _write_stamp(stamp, clock)
+            except Exception as exc:  # a failing feed never stops the others
+                status[cal["name"]] = f"error: {type(exc).__name__}"
     for f in cfg.get("feeds") or []:
         try:
             r = cl.get(f["url"])

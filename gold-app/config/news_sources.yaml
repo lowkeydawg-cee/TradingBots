@@ -7,6 +7,7 @@ calendar:
   reliability: established
   countries: [USD]
   impacts: [High, Medium]
+  min_gap_minutes: 60      # the calendar answers 429 to frequent calls; its data changes slowly
 feeds:
   - {name: Federal Reserve, url: "https://www.federalreserve.gov/feeds/press_all.xml", reliability: official}
   - {name: U.S. Bureau of Labor Statistics, url: "https://www.bls.gov/feed/bls_latest.rss", reliability: official}
