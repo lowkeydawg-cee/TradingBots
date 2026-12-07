@@ -55,7 +55,7 @@ def test_unsupported_timeframe_and_missing_key() -> None:
         TwelveDataGold("", 0.35)
     p = TwelveDataGold("k", 0.35, client=_client(OK, []))
     with pytest.raises(DataQualityError):
-        p.candles(Granularity.M5, 10)
+        p.candles(Granularity.M10, 10)            # Twelve Data has no 10-minute interval
 
 
 def test_settings_need_the_key_and_container_builds_it(make_settings: Any) -> None:

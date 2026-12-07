@@ -130,15 +130,41 @@ class TwelveDataSource(PriceSource):
         self.headers = {"Authorization": f"apikey {api_key}"}       # header, so the key is never in a URL
 
     def _read(self) -> tuple[float | None, float | None, float, datetime | None]:
-        r = self.client.get(self.URL, params={"symbol": INSTRUMENT}, headers=self.headers)
+        r = self.client.get(self.URL, params={"symbol": INSTRUMENT, "interval": "1min"}, headers=self.headers)
         if r.status_code >= 400:
             raise ProviderError(error_kind(r.status_code, r.text[:200]), f"HTTP {r.status_code}")
         d = r.json()
         if d.get("status") == "error" or "close" not in d:
             msg = str(d.get("message", "no price"))[:160]
             raise ProviderError(error_kind(int(d.get("code") or 0) or None, msg), msg)
-        ts = datetime.fromtimestamp(int(d["last_quote_at"] if d.get("last_quote_at") else d["timestamp"]), UTC)
+        ts = datetime.fromtimestamp(int(d["last_quote_at"]) if d.get("last_quote_at")
+                                    else int(d["timestamp"]) + 60, UTC)    # end of the latest one-minute bar
         return None, None, float(d["close"]), ts
+
+
+class BinancePaxgSource(PriceSource):
+    """PAX Gold (PAXG/USDT) best bid and ask from Binance's public market-data API (no key, no account).
+
+    PAXG is a token backed by one ounce of gold, not spot XAU/USD: it trades 24/7 and usually sits a little below or
+    above spot. The agreement check removes that steady gap with its rolling-median basis, so only a sudden jump
+    shows. The book has no timestamp, so the time is when the book was read (a live order book)."""
+
+    name = "binance_paxg"
+    URL = "https://data-api.binance.vision/api/v3/ticker/bookTicker"
+
+    def __init__(self, client: httpx.Client | None = None, now: Callable[[], datetime] | None = None) -> None:
+        self.client = client or httpx.Client(timeout=15)
+        self.now = now or (lambda: datetime.now(UTC))
+
+    def _read(self) -> tuple[float | None, float | None, float, datetime | None]:
+        r = self.client.get(self.URL, params={"symbol": "PAXGUSDT"})
+        if r.status_code >= 400:
+            raise ProviderError(error_kind(r.status_code, r.text[:200]), f"HTTP {r.status_code}")
+        d = r.json()
+        bid, ask = float(d["bidPrice"]), float(d["askPrice"])
+        if bid <= 0 or ask < bid:
+            raise ProviderError("error", f"bad PAXG book: bid {bid} ask {ask}")
+        return bid, ask, (bid + ask) / 2, self.now()
 
 
 class AlphaVantageSource(PriceSource):
@@ -174,8 +200,13 @@ class AlphaVantageSource(PriceSource):
 def build_references(settings: Any) -> list[PriceSource]:
     names = [x.strip().lower() for x in str(settings.reference_sources or "").split(",") if x.strip()]
     out: list[PriceSource] = []
+    own = str(getattr(settings, "market_data_source", "") or "").lower()
     for n in names:
-        if n == "twelvedata" and settings.twelvedata_api_key.get_secret_value():
+        if n == own:
+            continue                      # never check the execution source against itself
+        if n == "binance_paxg":
+            out.append(BinancePaxgSource())
+        elif n == "twelvedata" and settings.twelvedata_api_key.get_secret_value():
             out.append(TwelveDataSource(settings.twelvedata_api_key.get_secret_value()))
         elif n == "alphavantage" and settings.alphavantage_api_key.get_secret_value():
             out.append(AlphaVantageSource(settings.alphavantage_api_key.get_secret_value()))
@@ -183,4 +214,6 @@ def build_references(settings: Any) -> list[PriceSource]:
 
 
 def configured_references(settings: Any) -> list[str]:
-    return [x.strip().lower() for x in str(settings.reference_sources or "").split(",") if x.strip()]
+    own = str(getattr(settings, "market_data_source", "") or "").lower()
+    return [n for n in (x.strip().lower() for x in str(settings.reference_sources or "").split(",") if x.strip())
+            if n != own]
