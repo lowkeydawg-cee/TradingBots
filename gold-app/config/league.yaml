@@ -1,0 +1,14 @@
+# Strategy league: every strategy in config/strategies.yaml runs side by side on live gold candles, each with its own
+# pretend account (no orders). Counting starts at `start`; earlier candles are only warm-up. The rules for "ready"
+# are the same acceptance rules as the comparison tests (config/acceptance.yaml) plus min_trades below.
+# Making a ready strategy the one the app trades is always the owner's decision.
+start: "2026-12-07"
+timeframes: [H1, D]
+history: {H1: 3000, D: 1500}       # candles loaded each pass (warm-up included)
+min_trades: 30                      # closed pretend trades before a strategy can be called ready
+bench_after: 15                     # with this many closed trades and a negative average, a strategy shows "benched"
+alerts:
+  entries: true                     # phone alert when a strategy's rules are all met on a just-closed candle
+  setting_up: true                  # heads-up when a setup is forming (breakout level close; SMC sweep + break)
+  quiet_hours: []                   # e.g. [23, 6] = no alerts from 23:00 to 06:00 (timezone below); empty = always
+  timezone: Africa/Kigali

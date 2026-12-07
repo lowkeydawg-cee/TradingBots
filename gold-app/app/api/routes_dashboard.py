@@ -25,6 +25,7 @@ from app.reporting.trade_journal import journal, positions
 from app.risk.news_blackout import NewsBlackout
 from app.storage.database import session_scope
 from app.storage.repositories import BacktestRepository, Controls, PositionRepository, SafetyLog
+from app.strategy import league
 from app.strategy.gold_breakout import NAME, BreakoutParams
 from app.strategy.smc import strategy as smc_strategy
 from app.workers import alive, news_worker, signal_worker
@@ -301,3 +302,9 @@ def _paper_summary(c: Container) -> dict[str, Any]:
                 if k in ("closed_trades", "win_rate", "realized_pnl", "max_drawdown_usd")}
     except Exception:  # the comparison must not fail because the paper summary did
         return {}
+
+
+@router.get("/league")
+def league_table() -> dict[str, Any]:
+    """The strategy league as the worker last computed it (every 5 minutes)."""
+    return league.latest_snapshot() or {"rows": [], "note": "The worker fills this on its next pass."}

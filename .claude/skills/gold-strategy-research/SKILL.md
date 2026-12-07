@@ -41,6 +41,12 @@ reversion, and anything new.
 8. **Say the data limits.** Yahoo GC=F is futures, not spot, with an assumed spread and no usable volume.
    M15/M5 are only 60 days deep (the worker archives them every 6 hours).
 
+## Strategy league
+Every catalog strategy keeps a pretend account on live candles from the start date in `config/league.yaml`
+(`app/strategy/league.py`, run each worker pass). It sends phone reminders: "rules met" entries and "setting up"
+heads-ups. A strategy is "ready" after 30 closed trades that pass the acceptance rules. A new strategy joins by being
+added to the catalog and `config/strategies.yaml` with a version.
+
 ## Changing what trades
 Making any strategy the live one, or changing risk rules, needs the owner's explicit approval first.
 Research and advice-only views do not.
