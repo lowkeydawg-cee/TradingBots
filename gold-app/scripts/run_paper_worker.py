@@ -20,6 +20,7 @@ import _bootstrap  # noqa: F401
 from app.container import Container, build
 from app.logging_config import configure_logging, get_logger
 from app.settings import Settings
+from app.strategy import league
 from app.workers import alive, market_worker, monitoring_worker, news_worker, signal_worker
 
 log = get_logger("paper_worker")
@@ -30,7 +31,7 @@ _failing: dict[str, float] = {}           # step -> when its failure was last se
 def one_pass(c: Container) -> dict[str, Any]:
     out: dict[str, Any] = {"time": datetime.now(UTC).isoformat()}
     for name, fn in (("market", market_worker.run_once), ("archive", market_worker.archive),
-                     ("news", news_worker.run_once),
+                     ("news", news_worker.run_once), ("league", league.run_once),
                      ("signal", signal_worker.run_once), ("monitoring", monitoring_worker.run_once)):
         try:
             out[name] = fn(c)

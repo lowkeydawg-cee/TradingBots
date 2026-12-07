@@ -533,6 +533,21 @@ function renderCompare(r) {
 }
 api("/api/compare/latest").then(renderCompare).catch(() => {});
 
+/* ---------- Strategy league ---------- */
+const STATUS = { ready: ["ok", "READY"], proving: ["", "PROVING"], benched: ["no", "BENCHED"] };
+async function loadLeague() {
+  const r = await api("/api/league");
+  if (!r.rows || !r.rows.length) { $("#league").innerHTML = `<p class="empty">${esc(r.note || "No league results yet.")}</p>`; return; }
+  $("#league").innerHTML = `<div class="tscroll"><table class="stack"><thead><tr><th>Strategy</th><th>Status</th><th>Closed trades</th><th>Win rate</th><th>Result</th><th>Per trade</th><th>Now</th></tr></thead><tbody>
+    ${r.rows.map((x) => { const [c, label] = STATUS[x.status] || ["", x.status]; const o = x.open_trade;
+      return `<tr><td data-k="Strategy"><b>${esc(x.name)}</b> <span class="muted">${esc(TF_NAMES[x.timeframe] || x.timeframe)}</span></td>
+      <td data-k="Status"><span class="badge ${c}">${label}</span></td>
+      <td data-k="Closed trades">${x.closed_trades} / ${x.needed}</td><td data-k="Win rate">${pct(x.win_rate)}</td>
+      <td data-k="Result" class="${cls(x.pnl)}">${money(x.pnl || 0, true)}</td><td data-k="Per trade">${x.expectancy_r == null ? "—" : Number(x.expectancy_r).toFixed(2) + "R"}</td>
+      <td data-k="Now">${o ? `<span class="badge ${esc(o.side)}">${esc(o.side)}</span> from ${price(o.entry)} <span class="${cls(o.unrealized)}">${money(o.unrealized, true)}</span>` : "waiting"}</td></tr>`; }).join("")}
+  </tbody></table></div><p class="hint">Counting since ${esc(r.start)} · updated ${when(r.updated)}. ${esc(r.note)}</p>`;
+}
+
 /* ---------- Evidence, safety ---------- */
 function renderEvidence(o) {
   const e = o.evidence;
@@ -558,7 +573,7 @@ function renderSafety(o) {
 
 /* ---------- Start ---------- */
 async function refreshAll() {
-  try { await loadOverview(); await loadChart(); } catch (e) { toast(e.message); }
+  try { await loadOverview(); await loadChart(); loadLeague().catch(() => {}); } catch (e) { toast(e.message); }
 }
 (async function start() {
   try { const t = localStorage.getItem("gold.tab"); if (t) { const b = $(`.tab[data-tab="${t}"]`); if (b) b.click(); } } catch { /* ignore */ }

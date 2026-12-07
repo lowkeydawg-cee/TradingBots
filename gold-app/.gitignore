@@ -13,3 +13,5 @@ build/
 data/worker_heartbeat.txt
 data/intraday_archive.stamp
 data/strategy_versions/
+data/league.json
+data/league_alerts.json
