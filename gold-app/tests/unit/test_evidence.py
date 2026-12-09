@@ -87,7 +87,7 @@ def test_widening_schedule_and_entry_delay() -> None:
     assert fast["spread_mult"] > slow["spread_mult"]
     assert fast["entry_delay_bars"] == slow["entry_delay_bars"] == 0        # cost stress never moves the timing
     assert costs_model.scenario(cfg, "entry_delay", True)["entry_delay_bars"] == 1
-    assert costs_model.scenario(cfg, "entry_delay", False)["entry_delay_bars"] == 0
+    assert costs_model.scenario(cfg, "entry_delay", False)["entry_delay_bars"] == 1  # all timeframes
 
 
 # --- uncertainty ----------------------------------------------------------------------------------------------
