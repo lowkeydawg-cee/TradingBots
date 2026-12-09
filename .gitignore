@@ -6,3 +6,6 @@ __pycache__/
 *.db-shm
 *.fallback.jsonl
 data/
+.env.bak*
+.env.*.bak
+.env.backup*

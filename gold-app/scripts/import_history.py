@@ -24,6 +24,7 @@ from app.domain.enums import Granularity
 from app.logging_config import configure_logging
 from app.market_data import manifest
 from app.market_data.base import closed_only
+from app.market_data.quality_service import in_trading_hours
 from app.settings import Settings
 from app.storage.database import session_scope
 from app.storage.repositories import CandleRepository
@@ -80,16 +81,21 @@ def main() -> None:
     if not parts:
         raise SystemExit("nothing downloaded")
     raw = pd.concat(parts)
+    shut = ~in_trading_hours(pd.DatetimeIndex(raw.index), g.seconds)
+    outside = int(shut.sum())
+    raw = raw[~shut]                      # flat weekend / daily-break prints from the feed are not market prices
     meta = manifest.build(raw, a.provider, symbol, g, bid_ask=False, construction=CONSTRUCTION[a.provider],
                           terms=TERMS[a.provider], limitations=limitations)
     meta["failed_windows"] = failed
+    meta["bars_outside_trading_hours_dropped"] = outside
     clean = closed_only(raw[~raw.index.duplicated(keep="last")].sort_index(), g)
     with session_scope(c.sessions) as ss:
         stored = CandleRepository(ss).upsert(g, clean, a.provider)
     path = manifest.save(meta)
     print(f"\nstored {stored} {g.value} candles from {meta['first']} to {meta['last']}")
     print(f"coverage {meta['coverage']}, missing {meta['missing_bars']}, duplicates {meta['duplicate_bars']}, "
-          f"invalid {meta['invalid_ohlc_bars']}, failed windows {len(failed)}")
+          f"invalid {meta['invalid_ohlc_bars']}, failed windows {len(failed)}, "
+          f"outside trading hours dropped {outside}")
     print("manifest", path)
 
 

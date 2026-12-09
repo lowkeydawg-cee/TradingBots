@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import numpy as np
 import pandas as pd
 import yaml
 from sqlalchemy.orm import Session, sessionmaker
@@ -48,6 +49,18 @@ def market_open(t: datetime) -> bool:
     if wd == 5 or (wd == 4 and h >= 17) or (wd == 6 and h < 18):
         return False
     return h != 17
+
+
+def in_trading_hours(index: pd.DatetimeIndex, seconds: int) -> np.ndarray:
+    """True for candles whose middle falls inside gold's trading hours (same rule as market_open, vectorised).
+    Some feeds print flat candles over the weekend; those are not market prices and must not reach a strategy."""
+    if len(index) == 0:
+        return np.zeros(0, dtype=bool)
+    mid = pd.DatetimeIndex(index).tz_convert("UTC") + pd.Timedelta(seconds=seconds / 2)
+    et = mid.tz_convert(NEW_YORK)
+    wd, h = np.asarray(et.weekday), np.asarray(et.hour)
+    closed = (wd == 5) | ((wd == 4) & (h >= 17)) | ((wd == 6) & (h < 18)) | (h == 17)
+    return np.asarray(~closed)
 
 
 def open_hours_between(a: datetime, b: datetime, step_min: int = 15) -> float:
