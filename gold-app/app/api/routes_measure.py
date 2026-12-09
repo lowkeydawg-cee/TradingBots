@@ -123,6 +123,13 @@ def experiment_latest() -> dict[str, Any]:
                                            "scripts/timeframe_experiment.py on the laptop."}
 
 
+@router.get("/forward")
+def forward_record() -> dict[str, Any]:
+    """The forward (day-by-day) paper record per strategy and timeframe, with yesterday's trades and drift status."""
+    from app.backtesting import experiment, forward
+    return as_jsonable(forward.summary(experiment_report=experiment.latest()))
+
+
 @router.get("/experiment/registry")
 def experiment_registry(n: int = Query(30, ge=1, le=200)) -> dict[str, Any]:
     """The append-only list of experiment runs (code, data and design hashes, holdout state, labels)."""
