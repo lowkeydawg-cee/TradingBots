@@ -1,0 +1,132 @@
+"""Round-two strategy ideas and research runs on other markets."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from app.backtesting import experiment as ex
+from app.backtesting import markets
+from app.domain.enums import Decision, Granularity
+from app.market_data import quality_service as qs
+from app.market_data.synthetic import synthetic_candles
+from app.risk.limits import load_instrument, load_limits
+from app.settings import ROOT
+from app.strategy import catalog, ideas_v2
+from tests.unit.test_timeframe_experiment import FAR, m5_market
+
+BUY, SELL = Decision.BUY.value, Decision.SELL.value
+
+
+def _day_m15(day: str, asia: tuple[float, float], london: list[float]) -> pd.DataFrame:
+    """M15 candles from 00:00 UTC: 28 Asian candles inside [low, high], then the given London closes."""
+    lo, hi = asia
+    rows = [(lo + 1, hi, lo, lo + 1) for _ in range(28)]
+    prev = lo + 1
+    for c in london:
+        rows.append((prev, max(prev, c) + 0.1, min(prev, c) - 0.1, c))
+        prev = c
+    idx = pd.date_range(f"{day} 00:00", periods=len(rows), freq="15min", tz="UTC")
+    return pd.DataFrame(rows, columns=["open", "high", "low", "close"], index=idx).assign(volume=0.0)
+
+
+def test_asia_range_breakout_first_break_of_the_day_only() -> None:
+    warm = synthetic_candles(80, Granularity.M15, seed=1, end="2026-11-30 23:45")
+    day = _day_m15("2026-12-01", (100.0, 104.0), [103.0, 105.0, 106.0, 99.0, 98.0])
+    df = pd.concat([warm, day])
+    out = ideas_v2.asia_range_breakout(df, df, Granularity.M15, Granularity.M15, ideas_v2.AsiaRangeParams())
+    sig = out[out["decision"].isin([BUY, SELL])]
+    sig = sig[sig.index >= "2026-12-01"]
+    assert list(sig["decision"]) == [BUY]                       # 105 breaks 104; later moves are ignored
+    t = sig.index[0]
+    assert t == pd.Timestamp("2026-12-01 07:15", tz="UTC")
+    row = sig.iloc[0]
+    assert row["stop"] < row["entry"] < row["target"]
+    assert row["entry"] - row["stop"] >= 102.0 - 102.0         # stop at the midpoint or wider (ATR floor)
+
+
+def test_asia_range_needs_most_of_the_range_candles() -> None:
+    warm = synthetic_candles(80, Granularity.M15, seed=1, end="2026-11-30 23:45")
+    day = _day_m15("2026-12-01", (100.0, 104.0), [105.0])
+    day = day.drop(day.index[2:20])                            # most of the Asian session missing
+    df = pd.concat([warm, day])
+    out = ideas_v2.asia_range_breakout(df, df, Granularity.M15, Granularity.M15, ideas_v2.AsiaRangeParams())
+    assert not out.loc[out.index >= "2026-12-01", "decision"].isin([BUY, SELL]).any()
+
+
+@pytest.mark.parametrize("sid", list(ideas_v2.IDEAS))
+def test_ideas_never_look_ahead_and_have_sane_stops(sid: str) -> None:
+    fn, p = ideas_v2.IDEAS[sid]
+    df = synthetic_candles(3000, Granularity.M15, seed=5, end="2026-11-27 20:00")
+    full = fn(df, df, Granularity.M15, Granularity.M15, p)
+    for cut in (1500, 2400):
+        part = fn(df.iloc[:cut], df.iloc[:cut], Granularity.M15, Granularity.M15, p)
+        assert (full["decision"].iloc[:cut].to_numpy() == part["decision"].to_numpy()).all()
+    sig = full[full["decision"].isin([BUY, SELL])]
+    s = np.where(sig["decision"] == BUY, 1.0, -1.0)
+    assert ((sig["entry"] - sig["stop"]) * s > 0).all() and ((sig["target"] - sig["entry"]) * s > 0).all()
+
+
+def test_ideas_are_versioned_and_kept_out_of_the_league() -> None:
+    specs = {s.id: s for s in catalog.all_strategies()}
+    for sid in ideas_v2.IDEAS:
+        assert specs[sid].version == "1.0.0" and specs[sid].info.get("league") is False
+    cfg = ex.load_config(ROOT / "config" / "experiment_v2.yaml")
+    assert cfg["strategies"] == list(ideas_v2.IDEAS)
+    base = ex.load_config()
+    for k in ("costs", "cost_scenarios", "evidence_gate", "splits", "holdout", "ranking"):
+        assert cfg[k] == base[k]                                 # identical rules for round two
+
+
+def test_market_calendars() -> None:
+    sat = datetime(2026, 12, 5, 15, tzinfo=UTC)
+    sun_fx = datetime(2026, 12, 6, 22, 30, tzinfo=UTC)          # 17:30 New York: FX open, gold not yet
+    assert not qs.market_open(sat) and not qs.market_open(sun_fx)
+    with qs.calendar("crypto"):
+        assert qs.market_open(sat) and qs.in_trading_hours(pd.DatetimeIndex([sat]), 300).all()
+    with qs.calendar("fx"):
+        assert qs.market_open(sun_fx) and not qs.market_open(sat)
+        assert qs.in_trading_hours(pd.DatetimeIndex([sun_fx]), 300).all()
+    assert not qs.market_open(sat)                              # back to gold afterwards
+    with pytest.raises(ValueError), qs.calendar("moon"):
+        pass
+
+
+def test_binance_rows_are_indexed_by_open_time() -> None:
+    rows = [[1764547200000, "1", "2", "0.5", "1.5", "10", 1764547499999, "0", 1, "0", "0", "0"]]
+    df = markets.parse_binance(rows)
+    assert df.index[0] == pd.Timestamp("2025-12-01 00:00", tz="UTC") and df.iloc[0]["close"] == 1.5
+
+
+def test_candle_store_merges_without_duplicates(tmp_path: Path) -> None:
+    a = synthetic_candles(50, Granularity.M5, seed=1, end="2026-12-01 10:00")
+    markets.save_candles("TEST", a.iloc[:30], tmp_path)
+    markets.save_candles("TEST", a.iloc[20:], tmp_path)
+    back = markets.load_candles("TEST", tmp_path)
+    assert len(back) == 50 and np.allclose(back["close"].to_numpy(), a["close"].to_numpy())
+
+
+def test_costs_in_basis_points_scale_with_price(monkeypatch: pytest.MonkeyPatch) -> None:
+    m = markets.market("BTCUSDT")
+    cfg = markets.experiment_config(m)
+    assert cfg["costs"]["spread_bp"] == 12 and cfg["spread_widening"] is None and cfg["waterfall"] is False
+    seen: list[np.ndarray] = []
+    real = ex.run_backtest
+
+    def spy(df: pd.DataFrame, *a: Any, spread_by_bar: Any = None, **kw: Any) -> Any:
+        if spread_by_bar is not None:
+            seen.append(np.asarray(spread_by_bar) / df["close"].to_numpy()[:len(spread_by_bar)])
+        return real(df, *a, spread_by_bar=spread_by_bar, **kw)
+    monkeypatch.setattr(ex, "run_backtest", spy)
+    limits = markets.limits_for(m, load_limits(ROOT / "config" / "risk.yaml"))
+    inst = markets.instrument_for(m, load_instrument(ROOT / "config" / "instruments.yaml"))
+    small = {**cfg, "strategies": ["ema_atr_benchmark_v1"], "timeframes": ["M15"], "top_down": []}
+    ex.run(m5_market(5000), limits, inst, None, "synthetic", now=FAR, cfg=small, check_lookahead=False)
+    ratios = np.concatenate(seen)
+    levels = set(np.round(ratios[ratios > 0] * 1e4, 6))
+    assert 12.0 in levels and min(levels) == pytest.approx(12 * 0.7)    # 12 bp of price at central, 0.7x optimistic

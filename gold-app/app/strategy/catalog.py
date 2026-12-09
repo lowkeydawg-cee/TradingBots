@@ -22,7 +22,7 @@ from app.indicators.technical import ema, rsi, sma
 from app.indicators.volatility import atr
 from app.risk.news_blackout import NewsBlackout
 from app.settings import ROOT
-from app.strategy import gold_breakout
+from app.strategy import gold_breakout, ideas_v2
 from app.strategy.regime import regimes
 from app.strategy.smc import concepts as smc_concepts
 from app.strategy.smc import strategy as smc_strategy
@@ -179,6 +179,9 @@ def all_strategies() -> list[StrategySpec]:
         StrategySpec("mean_reversion", "1.0.0", mean_reversion, MeanRevParams(),
                      [MeanRevParams(), MeanRevParams(bands=2.5), MeanRevParams(stop_atr=2.0)]),
     ]
+    # second round (2026-12-09), written after the first three were rejected on 6.7 years; one fixed setting each
+    for sid, (fn, params) in ideas_v2.IDEAS.items():
+        specs.append(StrategySpec(sid, "1.0.0", fn, params, [params]))
     for s in specs:
         s.info = info.get(s.id, {})
         if s.info.get("version") not in (None, s.version):

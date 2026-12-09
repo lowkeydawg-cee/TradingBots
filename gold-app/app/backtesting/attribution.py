@@ -34,7 +34,7 @@ from app.indicators.volatility import atr
 from app.risk.limits import Instrument, RiskLimits
 from app.risk.news_blackout import NewsBlackout
 from app.settings import ROOT
-from app.strategy import catalog, gold_breakout
+from app.strategy import catalog, gold_breakout, ideas_v2
 from app.strategy.catalog import StrategySpec
 from app.strategy.regime import regimes
 from app.strategy.smc import concepts as smc_concepts
@@ -143,6 +143,13 @@ def bar_reasons(spec: StrategySpec, df: pd.DataFrame, g: Granularity, params: An
         for i in range(n):
             rows.append(_join(("insufficient_history", warm[i]), ("htf_bias_uncertain", not rng[i]),
                               ("entry_zone_invalid", not cand[i]), ("retest_missing", cand[i] and not rsi_ok[i]),
+                              ("news_blackout", news[i])))
+    elif spec.id in ideas_v2.IDEAS:          # round two: one combined entry rule each, so "no setup" or a gate
+        raw = spec.decide(df, df, g, g, params, None)["decision"].to_numpy()
+        warm = (np.arange(n) < params.warmup) | atr(df).isna().to_numpy()
+        cand = raw != Decision.NO_TRADE.value
+        for i in range(n):
+            rows.append(_join(("insufficient_history", warm[i]), ("bos_missing", not cand[i]),
                               ("news_blackout", news[i])))
     else:
         raise KeyError(f"no attribution rules for {spec.id}")

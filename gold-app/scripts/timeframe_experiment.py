@@ -24,6 +24,8 @@ def main() -> None:
     ap.add_argument("--provider", default=None, help="use the stored archive of this provider (e.g. deriv after "
                     "scripts/import_history.py); default: the app's own market data source")
     ap.add_argument("--skip-lookahead", action="store_true", help="faster; the saved report then says 'not run'")
+    ap.add_argument("--config", default=None, help="another experiment design file (e.g. config/experiment_v2.yaml); "
+                    "its reports go to data/experiment/<file name>/")
     ap.add_argument("--skip-waterfall", action="store_true", help="skip the rejection waterfall (diagnostics only; "
                     "rankings and evidence labels do not depend on it). It is slow on multi-year data")
     a = ap.parse_args()
@@ -34,13 +36,15 @@ def main() -> None:
     m5, label = experiment.dataset(c, a.source, a.provider)
     print(f"{len(m5)} five-minute candles from {label}: {m5.index[0]} to {m5.index[-1]}")
     news = backtest_blackout(c.sessions, c.settings.news_blackouts_config)   # point-in-time news rule
-    cfg = experiment.load_config()
+    from pathlib import Path
+    cfg = experiment.load_config(Path(a.config)) if a.config else experiment.load_config()
+    folder = experiment.OUT_DIR / Path(a.config).stem if a.config else None
     if a.skip_waterfall:
         cfg["waterfall"] = False
     rep = experiment.run(m5, c.limits, c.instrument, news, label, cfg=cfg, check_lookahead=not a.skip_lookahead,
                          manifest=manifest.latest(a.provider or c.provider.name),
-                         progress=lambda m: print(m, flush=True))
-    path = experiment.save(rep)
+                         folder=folder, progress=lambda m: print(m, flush=True))
+    path = experiment.save(rep, folder)
     dq = rep["data_quality"]
     print(f"data: {dq['missing_m5_candles']} missing M5 candles ({dq['missing_share']}), {dq['stale_events']} "
           f"stale events, incomplete buckets dropped {dq['incomplete_buckets_dropped']}")

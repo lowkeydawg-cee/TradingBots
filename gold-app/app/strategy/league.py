@@ -154,7 +154,7 @@ def run_once(c: Container, now: datetime | None = None, cfg: dict[str, Any] | No
     alerts_cfg = cfg.get("alerts") or {}
     quiet = _quiet(cfg, now) or c.blackout.active(now) is not None
     rows, sent = [], []
-    specs = all_strategies()
+    specs = [s for s in all_strategies() if s.info.get("league", True)]   # research-only versions stay out
     for tf in cfg["timeframes"]:
         g = Granularity(tf)
         if refresh:

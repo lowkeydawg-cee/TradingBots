@@ -1,0 +1,174 @@
+"""Research runs on other markets (config/markets.yaml): the gold experiment's exact design, applied to another
+market's five-minute candles with that market's own costs and trading hours. Nothing here trades, and the app itself
+stays gold-only. Candles are kept in data/markets/<KEY>-M5.csv.gz, separate from the gold database.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pandas as pd
+import yaml
+
+from app.backtesting import experiment
+from app.domain.enums import Granularity
+from app.market_data import quality_service
+from app.risk.limits import Instrument, RiskLimits
+from app.risk.news_blackout import NewsBlackout
+from app.settings import ROOT
+
+CONFIG = ROOT / "config" / "markets.yaml"
+DATA_DIR = ROOT / "data" / "markets"
+BINANCE_KLINES = "https://data-api.binance.vision/api/v3/klines"   # public market data, no key
+COLS = ["open", "high", "low", "close", "volume"]
+
+
+def load_config(path: Path = CONFIG) -> dict[str, Any]:
+    return dict(yaml.safe_load(path.read_text()))
+
+
+def market(key: str, cfg: dict[str, Any] | None = None) -> dict[str, Any]:
+    ms = (cfg or load_config())["markets"]
+    if key not in ms:
+        raise KeyError(f"unknown market {key!r}; configured: {', '.join(ms)}")
+    return {"key": key, **ms[key]}
+
+
+def data_path(key: str, folder: Path = DATA_DIR) -> Path:
+    return folder / f"{key}-M5.csv.gz"
+
+
+def load_candles(key: str, folder: Path = DATA_DIR) -> pd.DataFrame:
+    p = data_path(key, folder)
+    if not p.exists():
+        return pd.DataFrame(columns=COLS, index=pd.DatetimeIndex([], tz="UTC"))
+    df = pd.read_csv(p, index_col=0, parse_dates=True)
+    df.index = pd.DatetimeIndex(df.index).tz_convert("UTC") if df.index.tz else pd.DatetimeIndex(
+        df.index).tz_localize("UTC")
+    return df[COLS].astype(float)
+
+
+def save_candles(key: str, df: pd.DataFrame, folder: Path = DATA_DIR) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    old = load_candles(key, folder)
+    both = pd.concat([old, df[COLS]]) if len(old) else df[COLS]
+    both = both[~both.index.duplicated(keep="last")].sort_index()
+    p = data_path(key, folder)
+    both.to_csv(p, compression="gzip")
+    return p
+
+
+# --- downloads ---------------------------------------------------------------------------------------------------
+def parse_binance(rows: list[list[Any]]) -> pd.DataFrame:
+    """Binance kline rows -> candles indexed by OPEN time (UTC), like every other candle in this app."""
+    if not rows:
+        return pd.DataFrame(columns=COLS, index=pd.DatetimeIndex([], tz="UTC"))
+    idx = pd.to_datetime([int(r[0]) for r in rows], unit="ms", utc=True)
+    return pd.DataFrame({k: [float(r[i]) for r in rows] for i, k in enumerate(COLS, start=1)}, index=idx)
+
+
+def fetch_binance(symbol: str, start: datetime, end: datetime, client: httpx.Client | None = None,
+                  pause: float = 0.25, log: Callable[[str], None] = print) -> pd.DataFrame:
+    """Every closed five-minute kline from start to end, 1000 per request, oldest first."""
+    own = client is None
+    cl = client or httpx.Client(timeout=30)
+    frames, t = [], int(start.timestamp() * 1000)
+    stop = int(end.timestamp() * 1000)
+    try:
+        while t < stop:
+            for attempt in range(5):
+                try:
+                    resp = cl.get(BINANCE_KLINES, params={"symbol": symbol, "interval": "5m", "startTime": t,
+                                                          "endTime": stop, "limit": 1000})
+                    resp.raise_for_status()
+                    rows = resp.json()
+                    break
+                except httpx.HTTPError as exc:
+                    if attempt == 4:
+                        raise
+                    log(f"retry after {type(exc).__name__}")
+                    time.sleep(5 * (attempt + 1))
+            if not rows:
+                break
+            df = parse_binance(rows)
+            frames.append(df)
+            t = int(rows[-1][0]) + 5 * 60 * 1000
+            if len(frames) % 50 == 0:
+                log(f"{symbol}: up to {df.index[-1]}")
+            time.sleep(pause)
+    finally:
+        if own:
+            cl.close()
+    if not frames:
+        return parse_binance([])
+    out = pd.concat(frames)
+    now = pd.Timestamp(datetime.now(UTC))
+    out = out[out.index + pd.Timedelta(minutes=5) <= now]          # closed candles only
+    return out[~out.index.duplicated(keep="last")].sort_index()
+
+
+def fetch_twelvedata(symbol: str, api_key: str, start: datetime, end: datetime,
+                     log: Callable[[str], None] = print) -> tuple[pd.DataFrame, list[str]]:
+    """Month by month (so one failed month does not lose the rest); returns the candles and the failed months."""
+    from app.market_data.twelvedata_adapter import TwelveDataGold
+    src = TwelveDataGold(api_key, 0.0, symbol=symbol)
+    frames, failed = [], []
+    t = start
+    try:
+        while t < end:
+            nxt = min((t.replace(day=1) + timedelta(days=32)).replace(day=1), end)
+            try:
+                frames.append(src.history(Granularity.M5, t, nxt))
+                log(f"{symbol}: {t:%Y-%m} ok")
+            except Exception as exc:  # recorded, never silently skipped
+                failed.append(f"{t:%Y-%m}: {type(exc).__name__}")
+                log(f"{symbol}: {t:%Y-%m} FAILED ({type(exc).__name__})")
+            t = nxt
+    finally:
+        src.close()
+    out = pd.concat(frames) if frames else parse_binance([])
+    return out[~out.index.duplicated(keep="last")].sort_index(), failed
+
+
+# --- the run -----------------------------------------------------------------------------------------------------
+def experiment_config(m: dict[str, Any], base: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The gold experiment's config with only this market's costs (and, for crypto, no session spread widening)."""
+    cfg = dict(base or experiment.load_config())
+    cfg["costs"] = {"spread_usd": 1.0, "slippage_usd": 0.0, "commission_usd": 0.0, "financing_usd_per_day": 0.0,
+                    "spread_bp": float(m["spread_bp"])}
+    if not m.get("spread_widening", True):
+        cfg["spread_widening"] = None
+    cfg["waterfall"] = False
+    return cfg
+
+
+def limits_for(m: dict[str, Any], base: RiskLimits) -> RiskLimits:
+    return base.model_copy(update={**(m.get("limits") or {}), "max_spread_usd": 1e9})
+
+
+def instrument_for(m: dict[str, Any], base: Instrument) -> Instrument:
+    return base.model_copy(update={"name": m["name"], "assumed_spread_usd": 0.0, **(m.get("instrument") or {})})
+
+
+def run(key: str, limits: RiskLimits, instrument: Instrument, blackout: NewsBlackout | None,
+        folder: Path = DATA_DIR, base_cfg: dict[str, Any] | None = None, check_lookahead: bool = True,
+        progress: Callable[[str], None] | None = None) -> dict[str, Any]:
+    m = market(key)
+    m5 = load_candles(key, folder)
+    if len(m5) < 200:
+        raise ValueError(f"{key}: only {len(m5)} five-minute candles stored; run the import first")
+    cfg = experiment_config(m, base_cfg)
+    with quality_service.calendar(m["calendar"]):
+        m5 = m5[quality_service.in_trading_hours(pd.DatetimeIndex(m5.index), Granularity.M5.seconds)]
+        rep = experiment.run(m5, limits_for(m, limits), instrument_for(m, instrument), blackout,
+                             f"{m['name']} ({m['source']})", cfg=cfg, check_lookahead=check_lookahead,
+                             folder=ROOT / "data" / "experiment" / "markets" / key, progress=progress)
+    rep["market"] = {"key": key, "name": m["name"], "source": m["source"], "calendar": m["calendar"],
+                     "costs_round_trip_bp": m["spread_bp"],
+                     "note": "Research only: the app trades and advises on gold alone."}
+    return rep

@@ -51,3 +51,35 @@ strategies:
     created: 2026-12-06
     description: In a range regime, fade a close outside 2-sigma Bollinger bands with RSI confirmation; target the mean.
     known_weaknesses: [Gold trends for long periods; the range filter decides almost everything.]
+  # --- second round, 2026-12-09: written AFTER smc_strict_v1, smc_balanced_v1 and ema_atr_benchmark_v1 were
+  # rejected on 6.7 years. New hypotheses, not tweaks; judged on config/experiment_v2.yaml (holdout still sealed).
+  # league: false = research only, no phone reminders, until one of them passes the evidence gate.
+  - id: asia_range_breakout_v1
+    version: 1.0.0
+    created: 2026-12-09
+    league: false
+    description: >-
+      Asian range (candles starting 00:00-07:00 UTC) broken in the London morning: the first close above the range
+      high (by 12:00 UTC) is a BUY, below the low a SELL, once a day. Stop at the range midpoint (at least 1 ATR),
+      target 2R, time exit after 32 candles. Skips days with under 80% of the range candles.
+    known_weaknesses:
+      - The time exit is counted in candles, so it is 8 hours on M15 but 32 hours on H1.
+      - Widely known pattern; any edge may already be competed away.
+  - id: trend_pullback_v1
+    version: 1.0.0
+    created: 2026-12-09
+    league: false
+    description: >-
+      In an uptrend (50 EMA above 200 EMA, close above 200 EMA) BUY when RSI(14) crosses back above 40; SELL mirrored
+      (RSI back below 60 in a downtrend). Stop 2 ATR, target 3R, time exit after 120 candles.
+    known_weaknesses:
+      - Trend filter lags at turning points; buys dips that keep falling when a trend ends.
+  - id: donchian_momentum_v1
+    version: 1.0.0
+    created: 2026-12-09
+    league: false
+    description: >-
+      Multi-day momentum: the first close above the highest high of the previous 120 candles is a BUY, below the
+      lowest low a SELL. No trend or session filter. Stop 3 ATR, target 3R, time exit after 240 candles.
+    known_weaknesses:
+      - Few trades and long holds; whipsaws in ranges; results lean on a few big trends.
