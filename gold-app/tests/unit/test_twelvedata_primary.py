@@ -112,3 +112,13 @@ def test_paxg_reference_reads_a_two_sided_book() -> None:
     assert snap.ok and snap.bid == 4175.10 and snap.ask == 4175.30 and snap.price_time == T0
     bad = BinancePaxgSource(client=_client(lambda r: {"bidPrice": "10", "askPrice": "5"}, []), now=lambda: T0)
     assert not bad.snapshot("reference", now=lambda: T0).ok
+
+
+def test_weekend_and_daily_break_prints_are_not_market_prices() -> None:
+    from app.market_data.quality_service import in_trading_hours, market_open
+    idx = pd.date_range("2026-12-04 20:00", "2026-12-08 00:00", freq="5min", tz=UTC)     # Fri evening to Mon
+    mask = in_trading_hours(idx, 300)
+    expected = [market_open((t + pd.Timedelta(seconds=150)).to_pydatetime()) for t in idx]
+    assert mask.tolist() == expected
+    assert not mask[idx.weekday == 5].any()                               # nothing on Saturday
+    assert mask[(idx >= pd.Timestamp("2026-12-07 00:00", tz=UTC))].any()   # Sunday evening New York open onward

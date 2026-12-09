@@ -150,4 +150,6 @@ def test_experiment_dataset_never_mixes_providers(make_container) -> None:  # ty
         CandleRepository(s).upsert(Granularity.M5, df.assign(volume=0.0), "deriv")
         CandleRepository(s).upsert(Granularity.M5, other.shift(freq="-3D").assign(volume=0.0), "yahoo")
     m5, label = experiment.dataset(c, "both", provider="deriv")
-    assert len(m5) == 400 and "deriv" in label and float(m5["close"].max()) < 4210
+    from app.market_data.quality_service import in_trading_hours
+    open_bars = int(in_trading_hours(pd.DatetimeIndex(df.index), 300).sum())    # the daily break is left out
+    assert open_bars < 400 and len(m5) == open_bars and "deriv" in label and float(m5["close"].max()) < 4210

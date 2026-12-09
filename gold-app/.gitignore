@@ -15,3 +15,6 @@ data/intraday_archive.stamp
 data/strategy_versions/
 data/league.json
 data/league_alerts.json
+.env.bak*
+.env.*.bak
+.env.backup*

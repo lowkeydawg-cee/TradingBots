@@ -625,6 +625,7 @@ def dataset(c: Any, source: str = "both", provider: str | None = None) -> tuple[
     """Five-minute candles from ONE provider: the app's own market data source (or `provider`, e.g. an imported
     Deriv history). `both` = what the provider serves now plus the five-minute archive stored from that same
     provider; `stored` = the archive only. Candles stored from any other provider are never mixed in."""
+    from app.market_data.quality_service import in_trading_hours
     from app.storage.database import session_scope
     from app.storage.repositories import CandleRepository
     name = provider or c.provider.name
@@ -632,6 +633,8 @@ def dataset(c: Any, source: str = "both", provider: str | None = None) -> tuple[
         source = "stored"                       # only the app's own provider can be downloaded live here
     with session_scope(c.sessions) as s:
         stored = CandleRepository(s).load(Granularity.M5, limit=500_000, source=name)
+    if len(stored):                             # earlier imports may hold weekend prints: never use them
+        stored = stored[in_trading_hours(pd.DatetimeIndex(stored.index), Granularity.M5.seconds)]
     if source == "stored":
         return stored, f"{name} (stored archive)"
     fresh = c.provider.candles(Granularity.M5, 100_000)
