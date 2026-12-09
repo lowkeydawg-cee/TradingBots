@@ -135,6 +135,7 @@ class Pool:
     equal: bool          # True for equal highs / equal lows (two or more swings within the tolerance)
     swept_at: int | None = None
     touches: list[int] = field(default_factory=list)
+    broken_at: int | None = None     # first bar after known_at that trades through the level (see mark_breaks)
 
 
 def liquidity_pools(df: pd.DataFrame, atr_: pd.Series, left: int, right: int, eq_tol_atr: float = 0.1,
@@ -147,8 +148,13 @@ def liquidity_pools(df: pd.DataFrame, atr_: pd.Series, left: int, right: int, eq
     seen: list[Swing] = []
     for s in swings(df["high"].to_numpy(float), df["low"].to_numpy(float), left, right):
         tol = eq_tol_atr * a[s.known_at] if np.isfinite(a[s.known_at]) else 0.0
-        match = next((p for p in reversed(seen) if p.kind == s.kind and s.bar - p.bar <= eq_lookback
-                      and abs(p.price - s.price) <= tol), None)
+        match = None
+        for p in reversed(seen):                 # swings come in bar order: stop once beyond the lookback
+            if s.bar - p.bar > eq_lookback:
+                break
+            if p.kind == s.kind and abs(p.price - s.price) <= tol:
+                match = p
+                break
         if match is not None:
             level = max(match.price, s.price) if s.kind == UP else min(match.price, s.price)
             pools.append(Pool(s.kind, level, s.known_at, True, touches=[match.bar, s.bar]))
@@ -205,12 +211,32 @@ def sweeps(df: pd.DataFrame, atr_: pd.Series, pools: list[Pool], max_pen_atr: fl
     return out
 
 
+def mark_breaks(pools: list[Pool], df: pd.DataFrame) -> None:
+    """Sets each pool's broken_at: the first bar after known_at whose high (buy-side) reaches or whose low
+    (sell-side) reaches the level; len(df) when that never happens. open_pools then needs no rescan per bar."""
+    h, lo = df["high"].to_numpy(float), df["low"].to_numpy(float)
+    n = len(h)
+    for p in pools:
+        i, step = p.known_at + 1, 64
+        p.broken_at = n
+        while i < n:
+            seg = h[i:i + step] >= p.price if p.side == UP else lo[i:i + step] <= p.price
+            if seg.any():
+                p.broken_at = i + int(np.argmax(seg))
+                break
+            i, step = i + step, step * 4
+
+
 def open_pools(pools: list[Pool], t: int, side: int, price: float, df: pd.DataFrame) -> list[float]:
     """Pool levels on `side` of `price`, known before t and not traded through by bar t (opposing targets)."""
     h, lo = df["high"].to_numpy(float), df["low"].to_numpy(float)
     out = []
     for p in pools:
         if p.side != side or p.known_at >= t:
+            continue
+        if p.broken_at is not None:               # precomputed: not traded through by t <=> broken after t
+            if p.broken_at > t and (p.price > price if side == UP else p.price < price):
+                out.append(p.price)
             continue
         seg = slice(p.known_at + 1, t + 1)
         if side == UP and p.price > price and (h[seg].max(initial=-np.inf) < p.price):

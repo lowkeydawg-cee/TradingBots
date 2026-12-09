@@ -28,6 +28,8 @@ Nothing here is a forecast or a promise of profit. A sample-size label is an evi
 from __future__ import annotations
 
 import json
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -521,7 +523,8 @@ def design(cfg: dict[str, Any], specs: list[StrategySpec]) -> dict[str, Any]:
 def run(m5: pd.DataFrame, limits: RiskLimits, instrument: Instrument, blackout: NewsBlackout | None,
         source: str, now: datetime | None = None, cfg: dict[str, Any] | None = None,
         check_lookahead: bool = True, folder: Path | None = None,
-        manifest: dict[str, Any] | None = None) -> dict[str, Any]:
+        manifest: dict[str, Any] | None = None,
+        progress: Callable[[str], None] | None = None) -> dict[str, Any]:
     cfg = cfg or load_config()
     now = now or datetime.now(UTC)
     raw = raw_checks(m5)
@@ -541,14 +544,21 @@ def run(m5: pd.DataFrame, limits: RiskLimits, instrument: Instrument, blackout: 
     sealed = bool((cfg.get("holdout") or {}).get("sealed", True))
     hold_state = "sealed" if sealed else registry.holdout_status(d_hash, str(cuts.out_of_sample), folder)
     standalone, top = [], []
+    say = progress or (lambda _msg: None)
+    total, step, t_run = len(specs) * (len(tfs) + len(cfg["top_down"])), 0, time.monotonic()
     for spec in specs:
         for g in tfs:
+            step += 1
+            say(f"[{step}/{total}] {spec.id} {g.value} ({time.monotonic() - t_run:.0f} s so far)")
             r = run_combo(spec, aggs[g], cuts, limits, instrument, costs, balance, blackout, cfg)
             r["lookahead_check"] = lookahead_check(spec, base, g, None, False, blackout) if check_lookahead \
                 else "not run"
             standalone.append(r)
         for td in cfg["top_down"]:
             bg, sg = Granularity(td["bias"]), Granularity(td["setup"])
+            step += 1
+            say(f"[{step}/{total}] {spec.id} {bg.value} bias -> {sg.value}{' -> M5' if td.get('entry') else ''} "
+                f"({time.monotonic() - t_run:.0f} s so far)")
             entry = aggs[Granularity.M5] if td.get("entry") else None
             r = run_combo(spec, aggs[sg], cuts, limits, instrument, costs, balance, blackout, cfg,
                           bias=aggs[bg], entry_m5=entry)
@@ -558,6 +568,7 @@ def run(m5: pd.DataFrame, limits: RiskLimits, instrument: Instrument, blackout: 
     for r in standalone + top:
         if str(r.get("lookahead_check", "")).startswith("FAILED"):
             raise LeakageError(f"{r['strategy']} {r['combination']}: look-ahead check {r['lookahead_check']}")
+    say("rejection waterfall")
     falls = [waterfall(spec, aggs[g].candles, g, limits, instrument, costs, blackout, balance)
              for spec in specs for g in tfs if len(aggs[g].candles) >= 50] if cfg.get("waterfall", True) else []
     variants = len(standalone) + len(top)

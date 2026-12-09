@@ -33,7 +33,8 @@ def main() -> None:
     print(f"{len(m5)} five-minute candles from {label}: {m5.index[0]} to {m5.index[-1]}")
     news = backtest_blackout(c.sessions, c.settings.news_blackouts_config)   # point-in-time news rule
     rep = experiment.run(m5, c.limits, c.instrument, news, label, check_lookahead=not a.skip_lookahead,
-                         manifest=manifest.latest(a.provider or c.provider.name))
+                         manifest=manifest.latest(a.provider or c.provider.name),
+                         progress=lambda m: print(m, flush=True))
     path = experiment.save(rep)
     dq = rep["data_quality"]
     print(f"data: {dq['missing_m5_candles']} missing M5 candles ({dq['missing_share']}), {dq['stale_events']} "
