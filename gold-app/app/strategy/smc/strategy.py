@@ -20,6 +20,7 @@ If any condition is missing, ambiguous or the data is incomplete: NO_TRADE, with
 
 from __future__ import annotations
 
+import bisect
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
@@ -155,6 +156,7 @@ def analyze(df: pd.DataFrame, htf: pd.DataFrame, g: Granularity, htf_g: Granular
     internal = smc.structure(df, a, p.internal_left, p.internal_right, p.bos_buffer_atr)
     external = smc.structure(df, a, p.external_left, p.external_right, p.bos_buffer_atr)
     pools = smc.liquidity_pools(df, a, p.internal_left, p.internal_right, p.eq_tol_atr)
+    smc.mark_breaks(pools, df)
     sw = smc.sweeps(df, a, [smc.Pool(x.side, x.price, x.known_at, x.equal, touches=list(x.touches)) for x in pools],
                     p.max_sweep_pen_atr)
     disp = smc.displacement(df, a, p.disp_body_atr, p.disp_body_ratio)
@@ -180,16 +182,24 @@ def analyze(df: pd.DataFrame, htf: pd.DataFrame, g: Granularity, htf_g: Granular
     props: list[SMCProposal] = []
     live: list[smc.Zone] = []
     zk = 0
+    sw_bars = [x.bar for x in sw]                  # sweeps come in bar order
+    arrays = (o, lo, h, c)
     for t in range(n):
         while zk < len(zones) and zones[zk].created <= t:
             live.append(zones[zk])
             zk += 1
         for z in live:
-            z.update(h[t], lo[t], c[t], t)
+            if z.state not in ("filled", "invalidated"):     # final states never change again
+                z.update(h[t], lo[t], c[t], t)
+        # Every rule reads zones created inside the setup window only (start >= t - setup_window), so older zones
+        # can be dropped: the decisions are identical and the run no longer slows down as history grows.
+        oldest = t - p.setup_window
         if p.retest_mode == "any_touch":
-            live = [z for z in live if z.state != "invalidated" or z.touched_at == t]
+            live = [z for z in live if z.created >= oldest and (z.state != "invalidated" or z.touched_at == t)]
         else:
-            live = [z for z in live if z.state not in ("filled", "invalidated") or z.touched_at == t]
+            live = [z for z in live if z.created >= oldest
+                    and (z.state not in ("filled", "invalidated") or z.touched_at == t)]
+        recent = sw[bisect.bisect_left(sw_bars, t - p.setup_window):bisect.bisect_right(sw_bars, t)]
         prop = SMCProposal(timeframe=g.value, htf_timeframe=htf_g.value, data_time=bar_close[t].isoformat(),
                            strategy=strategy_id)
         codes = prop.reason_codes
@@ -208,17 +218,18 @@ def analyze(df: pd.DataFrame, htf: pd.DataFrame, g: Granularity, htf_g: Granular
         if gates:
             codes.append("BIAS_UNCERTAIN" if gates[0] == "BIAS_MISSING" else gates[0])
         else:
-            _setup(t, UP if b == "bullish" else DOWN, prop, p, df, av, internal, external, pools, sw, live, disp)
+            _setup(t, UP if b == "bullish" else DOWN, prop, p, df, av, internal, external, pools, recent, live, disp,
+                   arrays)
         trade = prop.decision != Decision.NO_TRADE.value
         row: tuple[Any, ...] = (prop.decision, prop.entry if trade else np.nan, prop.stop_loss if trade else np.nan,
                                 prop.take_profit if trade else np.nan, av[t], ";".join(codes))
         if attribution:
             every = [ATTRIBUTION[x] for x in gates]
             if not warm and b in ("bullish", "bearish"):
-                every += _setup_all(t, UP if b == "bullish" else DOWN, p, df, av, internal, external, pools, sw,
-                                    live, disp)
+                every += _setup_all(t, UP if b == "bullish" else DOWN, p, df, av, internal, external, pools,
+                                    recent, live, disp, arrays)
             row += (";".join(dict.fromkeys(every)),
-                    any(t - p.setup_window <= x.bar <= t for x in sw) if not warm else False)
+                    bool(recent) if not warm else False)
         rows.append(row)
         if detail_for == "all" or (detail_for == "trades" and trade) or (detail_for == "last" and t == n - 1):
             props.append(prop)
@@ -229,8 +240,9 @@ def analyze(df: pd.DataFrame, htf: pd.DataFrame, g: Granularity, htf_g: Granular
 
 def _setup(t: int, side: int, prop: SMCProposal, p: SMCParams, df: pd.DataFrame, av: np.ndarray,
            internal: smc.Structure, external: smc.Structure, pools: list[smc.Pool], sw: list[smc.Sweep],
-           live: list[smc.Zone], disp: np.ndarray) -> None:
-    o, lo, h, c = (df[k].to_numpy(float) for k in ("open", "low", "high", "close"))
+           live: list[smc.Zone], disp: np.ndarray,
+           arrays: tuple[np.ndarray, ...] | None = None) -> None:
+    o, lo, h, c = arrays or tuple(df[k].to_numpy(float) for k in ("open", "low", "high", "close"))
     codes = prop.reason_codes
     want_sweep = DOWN if side == UP else UP           # longs need sell-side liquidity taken first
     sweep = next((s for s in reversed(sw) if s.side == want_sweep and t - p.setup_window <= s.bar <= t), None)
@@ -333,10 +345,10 @@ def _zone_ok(where: str, side: int, p: SMCParams) -> bool:
 
 def _setup_all(t: int, side: int, p: SMCParams, df: pd.DataFrame, av: np.ndarray, internal: smc.Structure,
                external: smc.Structure, pools: list[smc.Pool], sw: list[smc.Sweep], live: list[smc.Zone],
-               disp: np.ndarray) -> list[str]:
+               disp: np.ndarray, arrays: tuple[np.ndarray, ...] | None = None) -> list[str]:
     """Every setup rule that fails at bar t, each checked on its own (attribution only; decisions come from
     _setup). Where a rule needs an earlier element that is missing, the setup window is used instead."""
-    o, lo, h, c = (df[k].to_numpy(float) for k in ("open", "low", "high", "close"))
+    o, lo, h, c = arrays or tuple(df[k].to_numpy(float) for k in ("open", "low", "high", "close"))
     out: list[str] = []
     want = DOWN if side == UP else UP
     sweep = next((s for s in reversed(sw) if s.side == want and t - p.setup_window <= s.bar <= t), None)

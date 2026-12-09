@@ -64,3 +64,20 @@ def test_summary_flags_drift_only_after_enough_trades(tmp_path) -> None:  # type
     s = forward.summary(path, past, CFG)
     assert s["rows"][0]["status"].startswith("DRIFT") and s["rows"][0]["past_expectancy_r"] == 0.4
     assert s["last_day"] == "2026-12-02" and s["yesterday"][0]["timeframe"] == "M15"
+
+
+def test_fast_pool_lookup_matches_the_full_rescan() -> None:
+    """The speed-ups in the SMC detector must not change any decision: open_pools with precomputed breaks gives
+    the same levels as the original bar-by-bar rescan."""
+    import copy
+
+    from app.indicators.volatility import atr
+    from app.strategy.smc import concepts as smc
+    df = _m5(20, datetime(2026, 12, 1, tzinfo=UTC))
+    pools = smc.liquidity_pools(df, atr(df, 14), 3, 3)
+    fast = copy.deepcopy(pools)
+    smc.mark_breaks(fast, df)
+    c = df["close"].to_numpy(float)
+    for t in range(50, len(df), 37):
+        for side in (smc.UP, smc.DOWN):
+            assert smc.open_pools(pools, t, side, c[t], df) == smc.open_pools(fast, t, side, c[t], df)
