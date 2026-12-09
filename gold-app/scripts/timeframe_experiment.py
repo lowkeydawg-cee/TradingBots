@@ -24,6 +24,8 @@ def main() -> None:
     ap.add_argument("--provider", default=None, help="use the stored archive of this provider (e.g. deriv after "
                     "scripts/import_history.py); default: the app's own market data source")
     ap.add_argument("--skip-lookahead", action="store_true", help="faster; the saved report then says 'not run'")
+    ap.add_argument("--skip-waterfall", action="store_true", help="skip the rejection waterfall (diagnostics only; "
+                    "rankings and evidence labels do not depend on it). It is slow on multi-year data")
     a = ap.parse_args()
     configure_logging("WARNING", False)
     c = build(Settings(), create_tables=True)
@@ -32,7 +34,10 @@ def main() -> None:
     m5, label = experiment.dataset(c, a.source, a.provider)
     print(f"{len(m5)} five-minute candles from {label}: {m5.index[0]} to {m5.index[-1]}")
     news = backtest_blackout(c.sessions, c.settings.news_blackouts_config)   # point-in-time news rule
-    rep = experiment.run(m5, c.limits, c.instrument, news, label, check_lookahead=not a.skip_lookahead,
+    cfg = experiment.load_config()
+    if a.skip_waterfall:
+        cfg["waterfall"] = False
+    rep = experiment.run(m5, c.limits, c.instrument, news, label, cfg=cfg, check_lookahead=not a.skip_lookahead,
                          manifest=manifest.latest(a.provider or c.provider.name),
                          progress=lambda m: print(m, flush=True))
     path = experiment.save(rep)
