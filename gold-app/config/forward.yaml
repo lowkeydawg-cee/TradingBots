@@ -1,0 +1,9 @@
+# Forward record (app/backtesting/forward.py): each finished day, what each strategy version would have done, on the
+# app's own stored five-minute candles. Days are written once to data/forward/log.jsonl and never re-scored.
+start: "2026-12-09"
+timeframes: [M5, M10, M15, M30, H1]
+strategies: [smc_strict_v1, smc_balanced_v1, ema_atr_benchmark_v1]
+catch_up_days: 5            # at most this many missing days written per worker pass
+drift:
+  min_trades: 20            # no drift verdict before this many forward trades
+  expectancy_gap_r: 0.3     # DRIFT when the forward average is this far (in R) below the past test's average

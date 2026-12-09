@@ -87,3 +87,13 @@ Back-tests use only news the app knew at each decision time (`app/context/point_
 - Reference for the GREEN / YELLOW / RED check: `REFERENCE_SOURCES=binance_paxg` (PAX Gold bid/ask from Binance's
   public data, no key). PAXG is a gold token, not spot, so its steady gap is removed by the rolling-median basis
   before comparing; only a sudden divergence shows. A source is never checked against itself.
+
+## Forward record: the daily "yesterday" check
+
+`app/backtesting/forward.py` (config `config/forward.yaml`, API `GET /api/forward`) logs, for every finished day
+since `start`, the trades each strategy version would have opened that day on M5, M10, M15, M30 and H1, using the
+app's own stored five-minute candles, the point-in-time news rule, central costs and next-candle fills. The paper
+worker runs it each pass (loading the archive at most hourly). Each day is written once to `data/forward/log.jsonl`
+and never re-scored, so a strategy cannot be tuned against days already seen. `summary()` totals the record per
+strategy and timeframe and marks DRIFT when, after `drift.min_trades`, the forward average is more than
+`drift.expectancy_gap_r` below the experiment's evaluated-period average. It never places or approves an order.

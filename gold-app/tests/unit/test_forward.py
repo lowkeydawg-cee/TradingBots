@@ -1,0 +1,66 @@
+"""Forward record: each finished day is logged once, never re-scored, and compared with the past test."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from app.backtesting import forward
+
+CFG = {"start": "2026-11-30", "timeframes": ["M5", "H1"], "strategies": ["ema_atr_benchmark_v1"],
+       "catch_up_days": 3, "drift": {"min_trades": 3, "expectancy_gap_r": 0.3}}
+
+
+def _m5(days: int, end: datetime) -> pd.DataFrame:
+    idx = pd.date_range(end - timedelta(days=days), end, freq="5min", tz=UTC, inclusive="left")
+    rng = np.random.default_rng(3)
+    close = 4200 + np.cumsum(rng.normal(0, 1.2, len(idx))) + 15 * np.sin(np.arange(len(idx)) / 150)
+    op = np.r_[close[0], close[:-1]]
+    hi, lo = np.maximum(op, close) + 0.6, np.minimum(op, close) - 0.6
+    return pd.DataFrame({"open": op, "high": hi, "low": lo, "close": close, "volume": 0.0}, index=idx)
+
+
+def test_days_are_logged_once_and_never_rescored(make_container, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    c = make_container()
+    path = tmp_path / "log.jsonl"
+    now = datetime(2026, 12, 4, 6, 0, tzinfo=UTC)                     # Friday morning
+    m5 = _m5(45, now)
+    out = forward.run_once(c, now=now, path=path, cfg=CFG, m5=m5)
+    assert out["logged"] == ["2026-11-30", "2026-12-01", "2026-12-02"]  # catch-up limit 3
+    first = path.read_text()
+    again = forward.run_once(c, now=now, path=path, cfg=CFG, m5=m5)
+    assert again["logged"] == ["2026-12-03"] and path.read_text().startswith(first)   # appended, never rewritten
+    assert forward.record_day(date(2026, 12, 1), [], {}, path) is False
+    rows = [r for d in forward._read(path) for r in d["rows"]]
+    assert {r["timeframe"] for r in rows} == {"M5", "H1"} and all(r["version"] for r in rows)
+    assert sum(r["trades"] for r in rows) > 0                        # the check below is not vacuous
+    for d in forward._read(path):
+        day = pd.Timestamp(d["day"], tz=UTC)
+        for r in d["rows"]:
+            for t in r.get("detail") or []:
+                assert day <= pd.Timestamp(t["entry_time"]) < day + pd.Timedelta(days=1)
+
+
+def test_waits_for_the_day_to_be_complete(make_container, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    c = make_container()
+    now = datetime(2026, 12, 2, 6, 0, tzinfo=UTC)
+    m5 = _m5(40, datetime(2026, 12, 1, 12, 0, tzinfo=UTC))           # data stops in the middle of Dec 1
+    out = forward.run_once(c, now=now, path=tmp_path / "log.jsonl", cfg=CFG, m5=m5)
+    assert out["logged"] == ["2026-11-30"]
+
+
+def test_summary_flags_drift_only_after_enough_trades(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    path = tmp_path / "log.jsonl"
+    row: dict[str, Any] = {"strategy": "ema_atr_benchmark_v1", "version": "1", "timeframe": "M15"}
+    forward.record_day(date(2026, 12, 1), [{**row, "r": [-1.0, -1.0], "pnl": -100.0}], {}, path)
+    past = {"standalone": {"results": [{"strategy": "ema_atr_benchmark_v1", "timeframe": "M15",
+                                        "evaluated_on": "validation", "validation": {"expectancy_r": 0.4}}]}}
+    s = forward.summary(path, past, CFG)
+    assert s["rows"][0]["status"].startswith("collecting")
+    forward.record_day(date(2026, 12, 2), [{**row, "r": [-1.0], "pnl": -50.0}], {}, path)
+    s = forward.summary(path, past, CFG)
+    assert s["rows"][0]["status"].startswith("DRIFT") and s["rows"][0]["past_expectancy_r"] == 0.4
+    assert s["last_day"] == "2026-12-02" and s["yesterday"][0]["timeframe"] == "M15"
