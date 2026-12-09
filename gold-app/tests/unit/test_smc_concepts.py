@@ -279,7 +279,7 @@ def test_latest_reports_not_enough_data() -> None:
 def test_catalog_versions_match_the_registry() -> None:
     ids = [s.id for s in catalog.all_strategies()]
     assert ids == ["smc_strict_v1", "smc_balanced_v1", "ema_atr_benchmark_v1", "ema_trend", "vol_breakout",
-                   "mean_reversion"]
+                   "mean_reversion", "asia_range_breakout_v1", "trend_pullback_v1", "donchian_momentum_v1"]
     assert all(s.info.get("known_weaknesses") for s in catalog.all_strategies())
 
 

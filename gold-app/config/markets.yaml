@@ -1,0 +1,41 @@
+# Other markets, for RESEARCH ONLY (scripts/market_experiment.py). The app itself trades and advises on gold only.
+# Purpose (Saint, 2026-12-09): before dropping SMC, run exactly the same strategy versions, timeframes, splits,
+# news rule, risk limits and evidence gate on other markets, to learn whether SMC has no edge at all or simply does
+# not fit gold. Each market gets its OWN costs, set here BEFORE any result is seen.
+#
+# Costs are round trip, in basis points of price, and include spread + fees + slippage (one number, so the stressed
+# scenario's 2x/3x multiplier scales all of it). Assumptions, not measurements:
+# - BTC/ETH: Binance USDT-margined futures taker fee 0.05% per side (10 bp round trip) + ~1 bp spread + ~1 bp
+#   slippage. Spot taker fees are higher (0.1% per side); this is the cheaper, fairer case for the strategies.
+# - EUR/USD: ~0.6 pip raw spread + commission/slippage at a retail ECN broker, about 1.5 bp round trip.
+# Prices: Binance public klines (spot BTCUSDT/ETHUSDT, no key) and Twelve Data EUR/USD (same free key as gold).
+
+start: "2020-03-16"          # same first date as the gold history, so every market covers the same years
+markets:
+  BTCUSDT:
+    name: Bitcoin (BTC/USDT)
+    source: binance
+    symbol: BTCUSDT
+    calendar: crypto           # 24/7
+    spread_bp: 12
+    spread_widening: false     # no rollover or session thinning modelled for crypto
+    limits: {min_units: 0.0001, max_units: 1000, max_notional_usd: 60000}
+    instrument: {unit: coin, units_precision: 4, min_units: 0.0001, price_precision: 2}
+  ETHUSDT:
+    name: Ethereum (ETH/USDT)
+    source: binance
+    symbol: ETHUSDT
+    calendar: crypto
+    spread_bp: 12
+    spread_widening: false
+    limits: {min_units: 0.001, max_units: 100000, max_notional_usd: 60000}
+    instrument: {unit: coin, units_precision: 3, min_units: 0.001, price_precision: 2}
+  EURUSD:
+    name: Euro / US dollar
+    source: twelvedata
+    symbol: EUR/USD
+    calendar: fx               # Sunday 17:00 to Friday 17:00 New York
+    spread_bp: 1.5
+    spread_widening: true      # spreads do widen at the 17:00 New York rollover and in thin Asian hours
+    limits: {min_units: 1, max_units: 10000000, max_notional_usd: 600000}   # FX is traded with leverage
+    instrument: {unit: euro, units_precision: 0, min_units: 1, price_precision: 5}

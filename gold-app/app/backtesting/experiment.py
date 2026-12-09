@@ -287,6 +287,9 @@ def run_combo(spec: StrategySpec, setup: Aggregated, cuts: Cuts, limits: RiskLim
         cs = costs_model.costs_for(costs, sc)
         sp = costs_model.spread_by_bar(pd.DatetimeIndex(run_df.index), cs.spread_usd,
                                        widen if sc.get("widening") else None, blackout)
+        bp = cfg["costs"].get("spread_bp")
+        if bp:      # other markets: round-trip cost in basis points of each candle's price (spread_usd = 1.0)
+            sp = sp * run_df["close"].to_numpy(dtype=float) * float(bp) / 1e4
         return cs, sp, int(sc.get("entry_delay_bars", 0))
     c_costs, c_sp, c_delay = setup_for(central)
     periods = {"training": (None, cuts.validation), "validation": (cuts.validation, cuts.out_of_sample)}
@@ -532,7 +535,8 @@ def run(m5: pd.DataFrame, limits: RiskLimits, instrument: Instrument, blackout: 
         m5 = m5[~m5.index.duplicated(keep="last")].sort_index()
     costs, balance = costs_from(cfg), float(cfg["starting_balance"])
     tfs = [Granularity(x) for x in cfg["timeframes"]]
-    aggs = {g: aggregate(m5, g, now) for g in tfs}
+    needed = [Granularity.M5, *tfs, *(Granularity(td[k]) for td in cfg["top_down"] for k in ("bias", "setup"))]
+    aggs = {g: aggregate(m5, g, now) for g in dict.fromkeys(needed)}        # M5 (the base) is always built
     base = aggs[Granularity.M5].candles
     if len(base) < 200:
         raise ValueError(f"only {len(base)} closed five-minute candles: not enough to run the experiment")

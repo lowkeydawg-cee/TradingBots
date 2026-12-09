@@ -14,6 +14,8 @@ Rules:
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
@@ -42,10 +44,34 @@ def load_config(path: Path = CONFIG) -> dict[str, Any]:
     return dict(yaml.safe_load(path.read_text()))
 
 
-# --- gold market hours (COMEX GC: Sunday 18:00 to Friday 17:00 New York, daily break 17:00-18:00) --------------------
+# --- market hours -----------------------------------------------------------------------------------------------------
+# gold (COMEX GC): Sunday 18:00 to Friday 17:00 New York, daily break 17:00-18:00. This app trades gold only; the other
+# calendars exist for research runs on other markets (scripts/market_experiment.py), switched with `calendar(...)`:
+# crypto trades 24/7; fx = Sunday 17:00 to Friday 17:00 New York with no daily break.
+CALENDARS = ("gold", "fx", "crypto")
+_calendar = "gold"
+
+
+@contextmanager
+def calendar(name: str) -> Iterator[None]:
+    """Temporarily use another market's trading hours (research runs only; the app itself is always gold)."""
+    global _calendar
+    if name not in CALENDARS:
+        raise ValueError(f"unknown market calendar {name!r}; known: {', '.join(CALENDARS)}")
+    before, _calendar = _calendar, name
+    try:
+        yield
+    finally:
+        _calendar = before
+
+
 def market_open(t: datetime) -> bool:
+    if _calendar == "crypto":
+        return True
     et = t.astimezone(NEW_YORK)
     wd, h = et.weekday(), et.hour
+    if _calendar == "fx":
+        return not (wd == 5 or (wd == 4 and h >= 17) or (wd == 6 and h < 17))
     if wd == 5 or (wd == 4 and h >= 17) or (wd == 6 and h < 18):
         return False
     return h != 17
@@ -56,9 +82,13 @@ def in_trading_hours(index: pd.DatetimeIndex, seconds: int) -> np.ndarray:
     Some feeds print flat candles over the weekend; those are not market prices and must not reach a strategy."""
     if len(index) == 0:
         return np.zeros(0, dtype=bool)
+    if _calendar == "crypto":
+        return np.ones(len(index), dtype=bool)
     mid = pd.DatetimeIndex(index).tz_convert("UTC") + pd.Timedelta(seconds=seconds / 2)
     et = mid.tz_convert(NEW_YORK)
     wd, h = np.asarray(et.weekday), np.asarray(et.hour)
+    if _calendar == "fx":
+        return np.asarray(~((wd == 5) | ((wd == 4) & (h >= 17)) | ((wd == 6) & (h < 17))))
     closed = (wd == 5) | ((wd == 4) & (h >= 17)) | ((wd == 6) & (h < 18)) | (h == 17)
     return np.asarray(~closed)
 

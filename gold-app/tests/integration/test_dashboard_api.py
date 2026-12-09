@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app
+from app.strategy import catalog
 from app.workers import market_worker
 
 LOCAL = ("127.0.0.1", 50000)
@@ -122,10 +123,12 @@ def test_smc_view_and_strategy_comparison(local: TestClient, monkeypatch, tmp_pa
     assert local.post("/api/smc?granularity=D").status_code == 400
     rep = local.post("/api/compare?granularity=H1&source=auto").json()
     assert [s["id"] for s in rep["strategies"]] == ["smc_strict_v1", "smc_balanced_v1", "ema_atr_benchmark_v1",
-                                                    "ema_trend", "vol_breakout", "mean_reversion"]
+                                                    "ema_trend", "vol_breakout", "mean_reversion",
+                                                    "asia_range_breakout_v1", "trend_pullback_v1",
+                                                    "donchian_momentum_v1"]
     assert rep["verdict"] and rep["benchmark_buy_and_hold"]
     assert local.get("/api/compare/latest").json()["id"] == rep["id"]
-    assert len(list(tmp_path.glob("*.json"))) == 6
+    assert len(list(tmp_path.glob("*.json"))) == len(catalog.all_strategies())   # one version file per strategy
 
 
 def test_context_and_experiment_endpoints(local) -> None:  # type: ignore[no-untyped-def]

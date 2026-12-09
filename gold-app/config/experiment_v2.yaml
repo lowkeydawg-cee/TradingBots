@@ -1,0 +1,65 @@
+# SECOND-ROUND experiment (2026-12-09): the three new ideas in app/strategy/ideas_v2.py, under exactly the same costs,
+# splits, news rule, risk limits and evidence gate as config/experiment.yaml. Written after round one was rejected and
+# before any round-two result was seen. Run: python scripts/timeframe_experiment.py --config config/experiment_v2.yaml
+# Controlled multi-timeframe experiment (app/backtesting/experiment.py). Fixed BEFORE looking at results.
+# Every strategy x timeframe uses exactly these values. Changing one = a new experiment, not a tweak of an old one.
+
+base_timeframe: M5                     # the only dataset; every other timeframe is built from it
+timeframes: [M15, M30, H1]             # M5/M10 left out: round one showed costs dominate there
+strategies: [asia_range_breakout_v1, trend_pullback_v1, donchian_momentum_v1]
+
+starting_balance: 10000                # demo dollars
+# risk per trade, daily limits and the 4-loss pause come from config/risk.yaml (same for every run)
+costs:
+  spread_usd: 0.35                     # per ounce, round trip
+  slippage_usd: 0.10                   # per ounce, on entry and on stops
+  commission_usd: 0.0                  # per ounce, round trip (none on the demo account; kept explicit)
+  financing_usd_per_day: 0.0           # per ounce per day held (kept explicit; set it when a broker's swap is known)
+cost_scenarios:                        # multiples of the costs above; identical for every strategy and timeframe
+  optimistic: {spread_mult: 0.7, slippage_mult: 0.5, entry_delay_bars: 0, widening: false}
+  central:    {spread_mult: 1.0, slippage_mult: 1.0, entry_delay_bars: 0, widening: true}
+  stressed:                            # costs only (same signals, same timing); fast = M5, M10, five-minute entries
+    {spread_mult: 2.0, slippage_mult: 2.0, entry_delay_bars: 0, widening: true,
+     fast: {spread_mult: 3.0, slippage_mult: 3.0}}
+  entry_delay:                         # timing only (central costs): every timeframe acts one of its candles late
+    {spread_mult: 1.0, slippage_mult: 1.0, entry_delay_bars: 1, widening: true}
+spread_widening:                       # the largest multiplier applies; documented assumptions, not measurements
+  hours:
+    - {name: rollover, utc_hours: [21, 22], mult: 2.5}        # around 17:00 New York, spreads widen sharply
+    - {name: asia, utc_hours: [23, 0, 1, 2, 3, 4, 5], mult: 1.5}
+  news_mult: 3.0                       # inside a news window (no new entries there anyway; exits still pay it)
+holdout:
+  sealed: true                         # the last part of the data stays unseen until the design is frozen
+evidence_gate:                         # app/backtesting/evidence_gate.py; labels are evidence levels, never proof
+  min_trades: 30                       # evaluated trades for anything above EXPLORATORY
+  min_calendar_months: 12              # less five-minute history than this = INCONCLUSIVE
+  min_coverage: 0.95                   # share of expected open-market five-minute candles actually present
+  max_drawdown_pct: 0.20               # risk ceiling
+  worst_trade_r: -2.0                  # a single loss worse than this = catastrophic
+  max_top2_share: 0.5                  # best two trades may supply at most half of all winning R
+  max_best_month_share: 0.5            # best month may supply at most half of all winning months' profit
+waterfall: false                       # rejection waterfall for every standalone strategy/timeframe pair
+splits:                                # by TIME, cut on the 5-minute data, so every timeframe has the same dates
+  training: 0.50
+  validation: 0.25                     # out-of-sample = the rest
+news_blackout: recurring windows from config/news_blackouts.yaml (same for every run)
+session_rule: each strategy's own session rule (London and New York for SMC and the benchmark), same on every timeframe
+
+top_down: []                           # standalone only in round two (fewer variants = less multiple testing)
+
+sample_size:                           # evidence levels only; none of them proves future profit
+  - {below: 30, label: exploratory}
+  - {below: 100, label: preliminary}
+  - {below: 200, label: meaningful}
+  - {below: null, label: stronger evidence}
+
+ranking:                               # applied in this order (see experiment.rank); never by win rate or trade count
+  max_drawdown_pct: 0.20               # "controlled" drawdown
+  profit_factor_tiers: [1.5, 1.2, 1.0]
+  profitable_months_tiers: [0.6, 0.5]
+  max_missing_share: 0.05              # data quality: missing five-minute candles / expected, while the market was open
+
+sensitive_timeframes: [M5, M10]
+sensitive_warning: >-
+  M5 and M10 results are more sensitive to spread, slippage, data gaps and execution assumptions than slower
+  timeframes. A higher trade count is not better by itself.
