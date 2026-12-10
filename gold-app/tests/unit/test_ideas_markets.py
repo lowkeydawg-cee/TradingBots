@@ -130,3 +130,18 @@ def test_costs_in_basis_points_scale_with_price(monkeypatch: pytest.MonkeyPatch)
     ratios = np.concatenate(seen)
     levels = set(np.round(ratios[ratios > 0] * 1e4, 6))
     assert 12.0 in levels and min(levels) == pytest.approx(12 * 0.7)    # 12 bp of price at central, 0.7x optimistic
+
+
+def test_pinned_cuts_and_the_frozen_holdout_design() -> None:
+    m5 = m5_market(3000)
+    cfg = ex.load_config(ROOT / "config" / "holdout_donchian_v1.yaml")
+    assert cfg["strategies"] == ["donchian_momentum_v1"] and cfg["timeframes"] == ["M30", "H1"]
+    assert cfg["holdout"]["sealed"] is False
+    base = ex.load_config(ROOT / "config" / "experiment_v2.yaml")
+    for k in ("costs", "cost_scenarios", "evidence_gate", "splits", "ranking"):
+        assert cfg[k] == base[k]                                 # only the strategy list, timeframes and seal differ
+    v, o = m5.index[1000], m5.index[2000]
+    pinned = {**cfg, "splits": {**cfg["splits"], "pinned": {"validation_from": str(v), "out_of_sample_from": str(o)}}}
+    cuts = ex.cuts_for(m5, pinned)
+    assert (cuts.validation, cuts.out_of_sample) == (v, o)
+    assert ex.cuts_for(m5, cfg).validation != v                  # without a pin the fractions decide
