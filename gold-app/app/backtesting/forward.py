@@ -33,7 +33,8 @@ from app.strategy import catalog
 
 CONFIG = ROOT / "config" / "forward.yaml"
 OUT = ROOT / "data" / "forward" / "log.jsonl"
-_LAST_TRY: datetime | None = None          # the worker runs every few minutes; load the archive at most hourly
+LEADERS_CONFIG = ROOT / "config" / "forward_leaders.yaml"
+_LAST_TRY: dict[str, datetime] = {}         # per log: load the archive at most hourly
 
 
 def load_config(path: Path = CONFIG) -> dict[str, Any]:
@@ -112,10 +113,10 @@ def run_once(c: Any, now: datetime | None = None, path: Path = OUT, cfg: dict[st
             if d.isoformat() not in done and d.weekday() != 5][: int(cfg.get("catch_up_days", 5))]
     if not todo:
         return {"logged": [], "note": "up to date"}
-    global _LAST_TRY
-    if m5 is None and _LAST_TRY and (now - _LAST_TRY).total_seconds() < 3600:
+    last = _LAST_TRY.get(str(path))
+    if m5 is None and last and (now - last).total_seconds() < 3600:
         return {"logged": [], "note": "waiting for candles; next try within the hour"}
-    _LAST_TRY = now
+    _LAST_TRY[str(path)] = now
     if m5 is None:
         m5, _ = experiment.dataset(c, "stored")
     if m5.empty or m5.index[-1] < pd.Timestamp(todo[-1], tz=UTC) + pd.Timedelta(days=1):
@@ -126,11 +127,30 @@ def run_once(c: Any, now: datetime | None = None, path: Path = OUT, cfg: dict[st
     news = backtest_blackout(c.sessions, c.settings.news_blackouts_config)
     meta = {"recorded_at": now.isoformat(), "code_commit": registry.code_commit(), "provider": c.provider.name,
             "news_hash": news.version()["hash"], "costs": "central"}
-    logged = []
+    settle = int(cfg.get("settle_max_days", 0))
+    logged, waiting = [], []
     for d in todo:
-        if record_day(d, day_result(m5, d, specs, tfs, c.limits, c.instrument, news, exp_cfg), meta, path):
+        rows = day_result(m5, d, specs, tfs, c.limits, c.instrument, news, exp_cfg)
+        # slow strategies hold for days: wait until that day's trades have closed (at most settle_max_days), so the
+        # day is written once with real results instead of "still open"
+        if settle and any(r.get("still_open") for r in rows) and (now.date() - d).days < settle:
+            waiting.append(d.isoformat())
+            break                                   # days are written in order
+        if record_day(d, rows, meta, path):
             logged.append(d.isoformat())
-    return {"logged": logged}
+    return {"logged": logged, **({"waiting_for_open_trades": waiting} if waiting else {})}
+
+
+def run_leaders(c: Any, now: datetime | None = None) -> dict[str, Any]:
+    """The forward record of the strategies that passed the holdout (config/forward_leaders.yaml), in its own log."""
+    cfg = load_config(LEADERS_CONFIG)
+    return run_once(c, now, ROOT / str(cfg["log"]), cfg)
+
+
+def leaders_summary() -> dict[str, Any]:
+    cfg = load_config(LEADERS_CONFIG)
+    rep = experiment.latest(ROOT / str(cfg["past_test_folder"]))
+    return {**summary(ROOT / str(cfg["log"]), rep, cfg), "past_test": (rep or {}).get("run_id")}
 
 
 def summary(path: Path = OUT, experiment_report: dict[str, Any] | None = None,

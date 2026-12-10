@@ -77,7 +77,11 @@ strategies:
   - id: donchian_momentum_v1
     version: 1.0.0
     created: 2026-12-09
-    league: false
+    # 2026-12-10: PROVISIONAL LEADER on the one-time holdout (run exp-20261210T193056-f18eabc9b37e, M30 179 trades
+    # +0.336R, H1 93 trades +0.491R after costs). Joins the league with phone reminders on H1 only (the app's own H1
+    # candles; M30 is followed in the forward record, config/forward_leaders.yaml). Rules unchanged and frozen.
+    league: true
+    league_timeframes: [H1]
     description: >-
       Multi-day momentum: the first close above the highest high of the previous 120 candles is a BUY, below the
       lowest low a SELL. No trend or session filter. Stop 3 ATR, target 3R, time exit after 240 candles.

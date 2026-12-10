@@ -1,0 +1,13 @@
+# Forward record of strategies that passed the one-time holdout check (app/backtesting/forward.py run_leaders).
+# Same rules as config/forward.yaml: each day written once to its own log and never re-scored; paper record, no
+# orders. Slow strategies hold for days, so a day is written once its trades have closed (or after settle_max_days).
+start: "2026-12-11"              # the first full day after the holdout passed (2026-12-10)
+strategies: [donchian_momentum_v1]
+timeframes: [M30, H1]
+catch_up_days: 5
+settle_max_days: 14              # longest hold is 240 candles (5 trading days on M30, 10 on H1)
+log: data/forward/leaders.jsonl
+past_test_folder: data/experiment/holdout_donchian_v1   # drift is judged against the holdout result
+drift:
+  min_trades: 20
+  expectancy_gap_r: 0.3

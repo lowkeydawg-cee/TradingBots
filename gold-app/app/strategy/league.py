@@ -169,6 +169,8 @@ def run_once(c: Container, now: datetime | None = None, cfg: dict[str, Any] | No
         fresh = now - (last_t + pd.Timedelta(seconds=g.seconds)).to_pydatetime() <= pd.Timedelta(
             seconds=g.seconds + 6 * 3600).to_pytimedelta()
         for spec in specs:
+            if spec.info.get("league_timeframes") and tf not in spec.info["league_timeframes"]:
+                continue                                    # only the timeframes it was tested on
             if spec.id.startswith("smc_") and g is Granularity.D:   # no higher timeframe above daily: never trades
                 continue
             try:
