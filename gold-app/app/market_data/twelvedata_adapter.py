@@ -17,10 +17,14 @@ from spending requests twice.
 
 from __future__ import annotations
 
+import fcntl
+import json
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -30,6 +34,7 @@ from app.domain.enums import Granularity
 from app.domain.errors import DataQualityError
 from app.domain.schemas import Quote
 from app.market_data.base import MarketDataProvider, closed_only, http_retry
+from app.settings import ROOT
 
 BASE = "https://api.twelvedata.com"
 URL = f"{BASE}/time_series"
@@ -60,29 +65,68 @@ def parse_json(payload: Any) -> pd.DataFrame:
     return df[~df.index.duplicated(keep="last")].sort_index()
 
 
-class Budget:
-    """Counts requests in the last minute and the last day; refuses one that would break the free-plan limits."""
+SHARED_LEDGER = ROOT / "data" / "twelvedata_budget.json"
 
-    def __init__(self, per_minute: int = 8, per_day: int = 800, clock: Callable[[], float] = time.time) -> None:
-        self.per_minute, self.per_day, self.clock = per_minute, per_day, clock
+
+class Budget:
+    """Counts requests in the last minute and the last day; refuses one that would break the free-plan limits.
+
+    With `path`, the count lives in a small locked file shared by every process on the machine (the live worker, the
+    API, history imports), so one key's limits are counted once. Background work (history imports) may only use the
+    limits minus a reserve, so an import can never starve the live price feed."""
+
+    def __init__(self, per_minute: int = 8, per_day: int = 800, clock: Callable[[], float] = time.time,
+                 path: Path | None = None, reserve_minute: int = 3, reserve_day: int = 150) -> None:
+        self.per_minute, self.per_day, self.clock, self.path = per_minute, per_day, clock, path
+        self.reserve_minute, self.reserve_day = reserve_minute, reserve_day
         self.calls: deque[float] = deque()
 
-    def spend(self) -> None:
-        now = self.clock()
-        while self.calls and now - self.calls[0] >= 86_400:
-            self.calls.popleft()
-        last_minute = sum(1 for t in self.calls if now - t < 60)
-        if last_minute >= self.per_minute:
-            raise DataQualityError(f"Twelve Data free-plan limit: {self.per_minute} requests a minute reached")
-        if len(self.calls) >= self.per_day:
-            raise DataQualityError(f"Twelve Data free-plan limit: {self.per_day} requests a day reached")
-        self.calls.append(now)
+    def _limits(self, background: bool) -> tuple[int, int]:
+        if background:
+            return max(1, self.per_minute - self.reserve_minute), max(1, self.per_day - self.reserve_day)
+        return self.per_minute, self.per_day
 
-    def wait_seconds(self) -> float:
-        """How long until one more request fits in the per-minute limit (0 if it fits now)."""
+    @contextmanager
+    def _ledger(self) -> Iterator[deque[float]]:
+        if self.path is None:
+            yield self.calls
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with open(self.path, "a+") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            try:
+                fh.seek(0)
+                try:
+                    calls = deque(float(x) for x in json.loads(fh.read() or "[]"))
+                except ValueError:
+                    calls = deque()
+                yield calls
+                fh.seek(0)
+                fh.truncate()
+                fh.write(json.dumps(list(calls)))
+            finally:
+                fcntl.flock(fh, fcntl.LOCK_UN)
+
+    def spend(self, background: bool = False) -> None:
+        per_minute, per_day = self._limits(background)
         now = self.clock()
-        recent = sorted(t for t in self.calls if now - t < 60)
-        return 0.0 if len(recent) < self.per_minute else max(0.0, 60 - (now - recent[0]) + 0.5)
+        with self._ledger() as calls:
+            while calls and now - calls[0] >= 86_400:
+                calls.popleft()
+            last_minute = sum(1 for t in calls if now - t < 60)
+            if last_minute >= per_minute:
+                raise DataQualityError(f"Twelve Data free-plan limit: {per_minute} requests a minute reached")
+            if len(calls) >= per_day:
+                raise DataQualityError(f"Twelve Data free-plan limit: {per_day} requests a day reached")
+            calls.append(now)
+
+    def wait_seconds(self, background: bool = False) -> float:
+        """How long until one more request fits in the per-minute limit (0 if it fits now)."""
+        per_minute, _ = self._limits(background)
+        now = self.clock()
+        with self._ledger() as calls:
+            recent = sorted(t for t in calls if now - t < 60)
+        return 0.0 if len(recent) < per_minute else max(0.0, 60 - (now - recent[0]) + 0.5)
 
 
 class TwelveDataGold(MarketDataProvider):
@@ -97,7 +141,8 @@ class TwelveDataGold(MarketDataProvider):
         self.assumed_spread, self.symbol = assumed_spread, symbol
         self.client = client or httpx.Client(timeout=30)
         self._headers = {"Authorization": f"apikey {api_key}"}
-        self.budget = budget or Budget(clock=clock)
+        # the real clock = a real process: count against the machine-wide ledger (tests pass their own clock)
+        self.budget = budget or Budget(clock=clock, path=SHARED_LEDGER if clock is time.time else None)
         self.clock, self.quote_ttl, self.candle_ttl = clock, quote_ttl, candle_ttl
         self._cache: dict[Any, tuple[float, Any]] = {}
 
@@ -154,10 +199,19 @@ class TwelveDataGold(MarketDataProvider):
                                       "start_date": start.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S")}
             if until is not None:
                 params["end_date"] = until.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S")
-            wait = self.budget.wait_seconds()
-            if wait:
-                pace(wait)
-            self.budget.spend()
+            for _ in range(120):                     # other processes share the key: wait for a free slot
+                wait = self.budget.wait_seconds(background=True)
+                if wait:
+                    pace(wait)
+                try:
+                    self.budget.spend(background=True)  # history = background: leaves room for live prices
+                    break
+                except DataQualityError as exc:
+                    if "a day" in str(exc):
+                        raise
+                    pace(5.0)
+            else:
+                raise DataQualityError("Twelve Data: no free request slot for 10 minutes")
             payload = self._fetch("time_series", params)
             if isinstance(payload, dict) and payload.get("status") != "ok" and frames and "no data" in str(
                     payload.get("message", "")).lower():

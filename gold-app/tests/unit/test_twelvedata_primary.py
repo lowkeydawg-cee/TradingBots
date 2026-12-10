@@ -66,6 +66,24 @@ def test_budget_refuses_instead_of_breaking_the_free_plan() -> None:
         b.spend()
 
 
+def test_budget_is_shared_between_processes_and_imports_leave_room(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    clock = Clock()
+    ledger = tmp_path / "budget.json"
+    worker = Budget(per_minute=8, per_day=800, clock=clock, path=ledger)
+    importer = Budget(per_minute=8, per_day=800, clock=clock, path=ledger)   # another process, same key
+    for _ in range(5):
+        importer.spend(background=True)
+    with pytest.raises(DataQualityError, match="5 requests a minute"):
+        importer.spend(background=True)                      # an import stops at 8 - 3 ...
+    assert importer.wait_seconds(background=True) > 0
+    for _ in range(3):
+        worker.spend()                                       # ... so live prices still get their 3
+    with pytest.raises(DataQualityError, match="8 requests a minute"):
+        worker.spend()                                       # both counted in one ledger
+    clock.t += 61
+    worker.spend()
+
+
 def test_history_pages_back_and_paces_itself() -> None:
     seen: list[httpx.Request] = []
     clock, waits = Clock(), []
