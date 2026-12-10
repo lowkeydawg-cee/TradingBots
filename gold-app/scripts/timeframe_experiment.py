@@ -26,6 +26,8 @@ def main() -> None:
     ap.add_argument("--skip-lookahead", action="store_true", help="faster; the saved report then says 'not run'")
     ap.add_argument("--config", default=None, help="another experiment design file (e.g. config/experiment_v2.yaml); "
                     "its reports go to data/experiment/<file name>/")
+    ap.add_argument("--pin-cuts", default=None, help="use the validation/holdout cut dates of this earlier report "
+                    "(a data/experiment/... json), so a holdout check uses exactly the period that run left unseen")
     ap.add_argument("--skip-waterfall", action="store_true", help="skip the rejection waterfall (diagnostics only; "
                     "rankings and evidence labels do not depend on it). It is slow on multi-year data")
     a = ap.parse_args()
@@ -39,6 +41,11 @@ def main() -> None:
     from pathlib import Path
     cfg = experiment.load_config(Path(a.config)) if a.config else experiment.load_config()
     folder = experiment.OUT_DIR / Path(a.config).stem if a.config else None
+    if a.pin_cuts:
+        import json
+        periods = json.loads(Path(a.pin_cuts).read_text())["periods"]
+        cfg["splits"] = {**cfg["splits"], "pinned": {k: periods[k] for k in ("validation_from", "out_of_sample_from")}}
+        print("cut dates pinned from", a.pin_cuts, cfg["splits"]["pinned"])
     if a.skip_waterfall:
         cfg["waterfall"] = False
     rep = experiment.run(m5, c.limits, c.instrument, news, label, cfg=cfg, check_lookahead=not a.skip_lookahead,

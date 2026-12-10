@@ -92,6 +92,10 @@ class Cuts:
 
 def cuts_for(m5: pd.DataFrame, cfg: dict[str, Any]) -> Cuts:
     """Cut times taken from the five-minute data, so every timeframe is split on the same dates."""
+    pin = cfg["splits"].get("pinned")
+    if pin:     # the exact cut dates of an earlier run, so a holdout check uses the holdout that run left unseen
+        return Cuts(pd.Timestamp(pin["validation_from"]), pd.Timestamp(pin["out_of_sample_from"]), m5.index[0],
+                    m5.index[-1])
     n = len(m5)
     a = int(n * cfg["splits"]["training"])
     b = int(n * (cfg["splits"]["training"] + cfg["splits"]["validation"]))
