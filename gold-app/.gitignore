@@ -18,3 +18,7 @@ data/league_alerts.json
 .env.bak*
 .env.*.bak
 .env.backup*
+data/twelvedata_budget.json
+data/markets/
+data/forward/
+data/experiment/

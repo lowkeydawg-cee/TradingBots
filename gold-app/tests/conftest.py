@@ -43,6 +43,13 @@ def _no_paper_hold(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(signal_worker, "AGREEMENT_GATE", False)
 
 
+@pytest.fixture(autouse=True)
+def _private_request_ledger(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Tests never count against the machine-wide Twelve Data budget a running worker uses."""
+    from app.market_data import twelvedata_adapter
+    monkeypatch.setattr(twelvedata_adapter, "SHARED_LEDGER", tmp_path / "twelvedata_budget.json")
+
+
 @pytest.fixture
 def make_settings(tmp_path: Path) -> Callable[..., Settings]:
     def _make(**kw: Any) -> Settings:
