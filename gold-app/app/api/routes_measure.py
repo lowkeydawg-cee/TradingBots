@@ -127,7 +127,8 @@ def experiment_latest() -> dict[str, Any]:
 def forward_record() -> dict[str, Any]:
     """The forward (day-by-day) paper record per strategy and timeframe, with yesterday's trades and drift status."""
     from app.backtesting import experiment, forward
-    return as_jsonable(forward.summary(experiment_report=experiment.latest()))
+    return as_jsonable({**forward.summary(experiment_report=experiment.latest()),
+                        "leaders": forward.leaders_summary()})
 
 
 @router.get("/experiment/registry")

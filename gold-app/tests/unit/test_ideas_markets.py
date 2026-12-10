@@ -75,7 +75,12 @@ def test_ideas_never_look_ahead_and_have_sane_stops(sid: str) -> None:
 def test_ideas_are_versioned_and_kept_out_of_the_league() -> None:
     specs = {s.id: s for s in catalog.all_strategies()}
     for sid in ideas_v2.IDEAS:
-        assert specs[sid].version == "1.0.0" and specs[sid].info.get("league") is False
+        assert specs[sid].version == "1.0.0"
+        # only the one that passed the holdout (2026-12-10) joins the league, on its tested timeframe
+        if sid == "donchian_momentum_v1":
+            assert specs[sid].info.get("league") is True and specs[sid].info.get("league_timeframes") == ["H1"]
+        else:
+            assert specs[sid].info.get("league") is False
     cfg = ex.load_config(ROOT / "config" / "experiment_v2.yaml")
     assert cfg["strategies"] == list(ideas_v2.IDEAS)
     base = ex.load_config()

@@ -33,7 +33,7 @@ _stop = False
 
 STEPS = [("market", market_worker.run_once), ("archive", market_worker.archive), ("news", news_worker.run_once),
          ("league", league.run_once), ("verify", verification.run_once), ("signal", signal_worker.run_once),
-         ("context", context_worker.run_once), ("forward", forward.run_once),
+         ("context", context_worker.run_once), ("forward", forward.run_once), ("forward_leaders", forward.run_leaders),
          ("monitoring", monitoring_worker.run_once)]
 
 

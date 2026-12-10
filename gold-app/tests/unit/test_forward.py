@@ -81,3 +81,26 @@ def test_fast_pool_lookup_matches_the_full_rescan() -> None:
     for t in range(50, len(df), 37):
         for side in (smc.UP, smc.DOWN):
             assert smc.open_pools(pools, t, side, c[t], df) == smc.open_pools(fast, t, side, c[t], df)
+
+
+def test_slow_trades_settle_before_the_day_is_written(make_container, tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    c = make_container()
+    path = tmp_path / "leaders.jsonl"
+    cfg = {**CFG, "start": "2026-12-01", "settle_max_days": 14}
+    open_row = [{"strategy": "x", "version": "1", "timeframe": "H1", "trades": 0, "still_open": 1, "r": []}]
+    monkeypatch.setattr(forward, "day_result", lambda *a, **k: open_row)
+    m5 = _m5(45, datetime(2026, 12, 4, 6, 0, tzinfo=UTC))
+    young = forward.run_once(c, now=datetime(2026, 12, 4, 6, 0, tzinfo=UTC), path=path, cfg=cfg, m5=m5)
+    assert young["logged"] == [] and young["waiting_for_open_trades"] == ["2026-12-01"] and not path.exists()
+    old = forward.run_once(c, now=datetime(2026, 12, 15, 6, 0, tzinfo=UTC), path=path, cfg=cfg,
+                           m5=_m5(60, datetime(2026, 12, 15, 6, 0, tzinfo=UTC)))
+    assert old["logged"][0] == "2026-12-01"                           # written once it is 14 days old
+
+
+def test_leaders_config_points_at_frozen_strategies() -> None:
+    from app.strategy import catalog
+    cfg = forward.load_config(forward.LEADERS_CONFIG)
+    for sid in cfg["strategies"]:
+        spec = catalog.get(sid)
+        assert spec.info.get("league") is True and spec.version == "1.0.0"
+    assert cfg["log"] != "data/forward/log.jsonl" and cfg["settle_max_days"] > 0
