@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import numpy as np
 import pandas as pd
 import yaml
 
@@ -47,18 +48,21 @@ def load_candles(key: str, folder: Path = DATA_DIR) -> pd.DataFrame:
     p = data_path(key, folder)
     if not p.exists():
         return pd.DataFrame(columns=COLS, index=pd.DatetimeIndex([], tz="UTC"))
-    df = pd.read_csv(p, index_col=0, parse_dates=True)
-    df.index = pd.DatetimeIndex(df.index).tz_convert("UTC") if df.index.tz else pd.DatetimeIndex(
-        df.index).tz_localize("UTC")
+    df = pd.read_csv(p, index_col=0)
+    if df.empty:
+        return pd.DataFrame(columns=COLS, index=pd.DatetimeIndex([], tz="UTC"))
+    df.index = pd.to_datetime(df.index, utc=True)
     return df[COLS].astype(float)
 
 
 def save_candles(key: str, df: pd.DataFrame, folder: Path = DATA_DIR) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
+    p = data_path(key, folder)
+    if df.empty:                        # nothing downloaded (e.g. every month refused): leave the store as it is
+        return p
     old = load_candles(key, folder)
     both = pd.concat([old, df[COLS]]) if len(old) else df[COLS]
     both = both[~both.index.duplicated(keep="last")].sort_index()
-    p = data_path(key, folder)
     both.to_csv(p, compression="gzip")
     return p
 
@@ -112,9 +116,21 @@ def fetch_binance(symbol: str, start: datetime, end: datetime, client: httpx.Cli
     return out[~out.index.duplicated(keep="last")].sort_index()
 
 
+def month_coverage(df: pd.DataFrame, month_start: datetime, month_end: datetime) -> float:
+    """Share of the month's five-minute slots (weekdays only, roughly) already stored."""
+    if df.empty:
+        return 0.0
+    n = int(((df.index >= pd.Timestamp(month_start)) & (df.index < pd.Timestamp(month_end))).sum())
+    days = max(1, int(np.busday_count(month_start.date(), month_end.date())))
+    return n / (days * 288)
+
+
 def fetch_twelvedata(symbol: str, api_key: str, start: datetime, end: datetime,
-                     log: Callable[[str], None] = print) -> tuple[pd.DataFrame, list[str]]:
-    """Month by month (so one failed month does not lose the rest); returns the candles and the failed months."""
+                     log: Callable[[str], None] = print, have: pd.DataFrame | None = None,
+                     min_coverage: float = 0.6) -> tuple[pd.DataFrame, list[str]]:
+    """Month by month (so one failed month does not lose the rest); months already stored with at least
+    `min_coverage` of their candles are skipped, so a rerun fills only the holes. Stops at the daily request limit
+    (later months are reported as not fetched). Returns the candles and the failed months."""
     from app.market_data.twelvedata_adapter import TwelveDataGold
     src = TwelveDataGold(api_key, 0.0, symbol=symbol)
     frames, failed = [], []
@@ -122,12 +138,18 @@ def fetch_twelvedata(symbol: str, api_key: str, start: datetime, end: datetime,
     try:
         while t < end:
             nxt = min((t.replace(day=1) + timedelta(days=32)).replace(day=1), end)
+            if have is not None and nxt < end and month_coverage(have, t, nxt) >= min_coverage:
+                t = nxt
+                continue
             try:
                 frames.append(src.history(Granularity.M5, t, nxt))
                 log(f"{symbol}: {t:%Y-%m} ok")
             except Exception as exc:  # recorded, never silently skipped
-                failed.append(f"{t:%Y-%m}: {type(exc).__name__}")
+                failed.append(f"{t:%Y-%m}: {type(exc).__name__}: {str(exc)[:80]}")
                 log(f"{symbol}: {t:%Y-%m} FAILED ({type(exc).__name__})")
+                if "a day" in str(exc):
+                    failed.append(f"stopped at {t:%Y-%m}: daily request limit; rerun the import later")
+                    break
             t = nxt
     finally:
         src.close()

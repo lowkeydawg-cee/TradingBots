@@ -162,3 +162,31 @@ def test_momentum_basket_design_is_the_frozen_rule_everywhere() -> None:
         assert m["calendar"] in qs.CALENDARS and m["spread_bp"] > 0, key
         mc = markets.experiment_config(m, cfg)
         assert mc["strategies"] == cfg["strategies"] and mc["costs"]["spread_bp"] == m["spread_bp"]
+
+
+def test_empty_downloads_and_hole_filling(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    empty = markets.parse_binance([])
+    markets.save_candles("NONE", empty, tmp_path)                 # every month refused: no crash, nothing stored
+    assert markets.load_candles("NONE", tmp_path).empty
+    full = synthetic_candles(288 * 25, Granularity.M5, seed=2, end="2026-03-31 23:55")
+    march = (datetime(2026, 3, 1, tzinfo=UTC), datetime(2026, 4, 1, tzinfo=UTC))
+    assert markets.month_coverage(full, *march) > 0.6
+    assert markets.month_coverage(empty, *march) == 0.0
+    asked: list[str] = []
+
+    class Fake:
+        def __init__(self, *a: Any, **k: Any) -> None: ...
+
+        def history(self, g: Any, a: datetime, b: datetime) -> pd.DataFrame:
+            asked.append(f"{a:%Y-%m}")
+            if a.month == 2:
+                raise RuntimeError("Twelve Data free-plan limit: 650 requests a day reached")
+            return empty
+
+        def close(self) -> None: ...
+    from app.market_data import twelvedata_adapter
+    monkeypatch.setattr(twelvedata_adapter, "TwelveDataGold", Fake)
+    _, failed = markets.fetch_twelvedata("X/Y", "k", datetime(2026, 1, 1, tzinfo=UTC),
+                                         datetime(2026, 5, 1, tzinfo=UTC), log=lambda m: None, have=full)
+    assert asked == ["2026-01", "2026-02"]                        # March is stored; stops at the daily limit
+    assert any("daily request limit" in f for f in failed)
