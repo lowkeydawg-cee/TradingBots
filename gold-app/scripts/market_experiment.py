@@ -47,15 +47,17 @@ def _import(key: str) -> None:
         print("failed months (rerun import later to fill them):", ", ".join(failed))
 
 
-def _run(key: str, skip_lookahead: bool) -> dict:
+def _run(key: str, skip_lookahead: bool, config: str | None = None) -> dict:
     from app.container import build
     from app.context.point_in_time import backtest_blackout
     from app.settings import Settings
     c = build(Settings(), create_tables=True)
     news = backtest_blackout(c.sessions, c.settings.news_blackouts_config)
-    rep = markets.run(key, c.limits, c.instrument, news, check_lookahead=not skip_lookahead,
-                      progress=lambda msg: print(f"{key} {msg}", flush=True))
-    folder = experiment.OUT_DIR / "markets" / key
+    from pathlib import Path
+    base = experiment.load_config(Path(config)) if config else None
+    folder = experiment.OUT_DIR / "markets" / key / (Path(config).stem if config else "")
+    rep = markets.run(key, c.limits, c.instrument, news, base_cfg=base, check_lookahead=not skip_lookahead,
+                      folder_out=folder, progress=lambda msg: print(f"{key} {msg}", flush=True))
     path = experiment.save(rep, folder)
     dq = rep["data_quality"]
     print(f"\n##### {key}: {rep['market']['name']}, {dq.get('calendar_months')} months, coverage {dq.get('coverage')}, "
@@ -75,6 +77,8 @@ def main() -> None:
     ap.add_argument("action", choices=["import", "run"])
     ap.add_argument("market", help="a key from config/markets.yaml, or 'all'")
     ap.add_argument("--skip-lookahead", action="store_true")
+    ap.add_argument("--config", default=None, help="another experiment design (default: config/experiment.yaml); "
+                    "reports then go to data/experiment/markets/<KEY>/<file name>/")
     a = ap.parse_args()
     configure_logging("WARNING", False)
     keys = list(markets.load_config()["markets"]) if a.market == "all" else [a.market]
@@ -85,7 +89,7 @@ def main() -> None:
         elif len(markets.load_candles(k)) < 200:
             print(f"{k}: no stored candles, skipped (run import first)")
         else:
-            rep = _run(k, a.skip_lookahead)
+            rep = _run(k, a.skip_lookahead, a.config)
             summary[k] = [{"strategy": r["strategy"], "combination": r["combination"], "trades": r["oos_trades"],
                            "expectancy_r": r["oos_expectancy_r"], "label": r["label"]}
                           for mode in ("standalone", "top_down") for r in rep[mode]["ranking"]]

@@ -39,3 +39,41 @@ markets:
     spread_widening: true      # spreads do widen at the 17:00 New York rollover and in thin Asian hours
     limits: {min_units: 1, max_units: 10000000, max_notional_usd: 600000}   # FX is traded with leverage
     instrument: {unit: euro, units_precision: 0, min_units: 1, price_precision: 5}
+  # --- added 2026-12-11 for the momentum basket (same frozen rule, each market's own costs and hours) ---------------
+  GBPUSD:
+    name: British pound / US dollar
+    source: twelvedata
+    symbol: GBP/USD
+    calendar: fx
+    spread_bp: 1.8
+    spread_widening: true
+    limits: {min_units: 1, max_units: 10000000, max_notional_usd: 600000}
+    instrument: {unit: pound, units_precision: 0, min_units: 1, price_precision: 5}
+  USDJPY:
+    name: US dollar / Japanese yen
+    source: twelvedata
+    symbol: USD/JPY
+    calendar: fx
+    spread_bp: 1.5
+    spread_widening: true
+    # prices are in yen, so dollar amounts in the engine are really yen; results are judged in R (scale-free)
+    limits: {min_units: 1, max_units: 100000000, max_notional_usd: 1000000000}
+    instrument: {unit: dollar, units_precision: 0, min_units: 1, price_precision: 3}
+  AUDUSD:
+    name: Australian dollar / US dollar
+    source: twelvedata
+    symbol: AUD/USD
+    calendar: fx
+    spread_bp: 2.0
+    spread_widening: true
+    limits: {min_units: 1, max_units: 10000000, max_notional_usd: 600000}
+    instrument: {unit: aud, units_precision: 0, min_units: 1, price_precision: 5}
+  XAGUSD:
+    name: Silver (XAG/USD)
+    source: twelvedata
+    symbol: XAG/USD
+    calendar: gold               # metals keep the COMEX hours and daily break
+    spread_bp: 8.0               # ~3 cents on ~$30-40, plus slippage; silver is far less liquid than gold
+    spread_widening: true
+    limits: {min_units: 0.1, max_units: 100000, max_notional_usd: 60000}
+    instrument: {unit: ounce, units_precision: 1, min_units: 0.1, price_precision: 3}
