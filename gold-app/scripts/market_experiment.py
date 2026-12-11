@@ -25,7 +25,7 @@ def _import(key: str) -> None:
     cfg = markets.load_config()
     start = datetime.fromisoformat(cfg["start"]).replace(tzinfo=UTC)
     have = markets.load_candles(key)
-    if len(have):
+    if len(have) and m["source"] == "binance":       # Binance never refuses: just continue from the last candle
         start = max(start, have.index[-1].to_pydatetime())
     end = datetime.now(UTC)
     print(f"{key}: downloading five-minute candles {start:%Y-%m-%d} to {end:%Y-%m-%d} from {m['source']}")
@@ -37,12 +37,15 @@ def _import(key: str) -> None:
         key_ = Settings().twelvedata_api_key.get_secret_value()
         if not key_:
             raise SystemExit("TWELVEDATA_API_KEY is not set")
-        df, failed = markets.fetch_twelvedata(m["symbol"], key_, start, end)
+        df, failed = markets.fetch_twelvedata(m["symbol"], key_, start, end, have=have)   # fills holes only
     else:
         raise SystemExit(f"unknown source {m['source']}")
     path = markets.save_candles(key, df)
     total = markets.load_candles(key)
-    print(f"{key}: +{len(df)} candles, {len(total)} stored ({total.index[0]} to {total.index[-1]}) in {path}")
+    if total.empty:
+        print(f"{key}: nothing stored yet")
+    else:
+        print(f"{key}: +{len(df)} candles, {len(total)} stored ({total.index[0]} to {total.index[-1]}) in {path}")
     if failed:
         print("failed months (rerun import later to fill them):", ", ".join(failed))
 
