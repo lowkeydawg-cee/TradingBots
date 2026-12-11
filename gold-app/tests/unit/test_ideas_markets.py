@@ -150,3 +150,15 @@ def test_pinned_cuts_and_the_frozen_holdout_design() -> None:
     cuts = ex.cuts_for(m5, pinned)
     assert (cuts.validation, cuts.out_of_sample) == (v, o)
     assert ex.cuts_for(m5, cfg).validation != v                  # without a pin the fractions decide
+
+
+def test_momentum_basket_design_is_the_frozen_rule_everywhere() -> None:
+    cfg = ex.load_config(ROOT / "config" / "experiment_momentum_markets.yaml")
+    assert cfg["strategies"] == ["donchian_momentum_v1"] and cfg["timeframes"] == ["M30", "H1"]
+    assert cfg["holdout"]["sealed"] is True                      # each market keeps its own unseen months
+    ms = markets.load_config()["markets"]
+    assert {"EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "XAGUSD", "BTCUSDT", "ETHUSDT"} <= set(ms)
+    for key, m in ms.items():
+        assert m["calendar"] in qs.CALENDARS and m["spread_bp"] > 0, key
+        mc = markets.experiment_config(m, cfg)
+        assert mc["strategies"] == cfg["strategies"] and mc["costs"]["spread_bp"] == m["spread_bp"]

@@ -157,7 +157,7 @@ def instrument_for(m: dict[str, Any], base: Instrument) -> Instrument:
 
 def run(key: str, limits: RiskLimits, instrument: Instrument, blackout: NewsBlackout | None,
         folder: Path = DATA_DIR, base_cfg: dict[str, Any] | None = None, check_lookahead: bool = True,
-        progress: Callable[[str], None] | None = None) -> dict[str, Any]:
+        progress: Callable[[str], None] | None = None, folder_out: Path | None = None) -> dict[str, Any]:
     m = market(key)
     m5 = load_candles(key, folder)
     if len(m5) < 200:
@@ -167,7 +167,7 @@ def run(key: str, limits: RiskLimits, instrument: Instrument, blackout: NewsBlac
         m5 = m5[quality_service.in_trading_hours(pd.DatetimeIndex(m5.index), Granularity.M5.seconds)]
         rep = experiment.run(m5, limits_for(m, limits), instrument_for(m, instrument), blackout,
                              f"{m['name']} ({m['source']})", cfg=cfg, check_lookahead=check_lookahead,
-                             folder=ROOT / "data" / "experiment" / "markets" / key, progress=progress)
+                             folder=folder_out or ROOT / "data" / "experiment" / "markets" / key, progress=progress)
     rep["market"] = {"key": key, "name": m["name"], "source": m["source"], "calendar": m["calendar"],
                      "costs_round_trip_bp": m["spread_bp"],
                      "note": "Research only: the app trades and advises on gold alone."}
