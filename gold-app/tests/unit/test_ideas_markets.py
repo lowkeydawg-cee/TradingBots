@@ -247,3 +247,30 @@ def test_crypto_holdout_design_differs_only_in_timeframe_and_seal() -> None:
     assert cfg["strategies"] == base["strategies"] == ["donchian_momentum_v1"]
     for k in set(base) - {"timeframes", "holdout"}:
         assert cfg[k] == base[k], k
+
+
+def _daily(n: int, seed: int = 5) -> pd.DataFrame:
+    idx = pd.bdate_range(end="2026-12-10", periods=n, tz="UTC")
+    rng = np.random.default_rng(seed)
+    close = 1.2 * np.exp(np.cumsum(rng.normal(0, 0.006, n)) + 0.15 * np.sin(np.arange(n) / 90))
+    op = np.r_[close[0], close[:-1]]
+    hi, lo = np.maximum(op, close) * 1.003, np.minimum(op, close) * 0.997
+    return pd.DataFrame({"open": op, "high": hi, "low": lo, "close": close, "volume": 0.0}, index=idx)
+
+
+def test_daily_currency_test_uses_the_frozen_rule_and_charges_financing(tmp_path: Path) -> None:
+    cfg = ex.load_config(ROOT / "config" / "experiment_momentum_daily.yaml")
+    basket = ex.load_config(ROOT / "config" / "experiment_momentum_markets.yaml")
+    assert cfg["strategies"] == basket["strategies"] and cfg["timeframes"] == ["D"]
+    assert cfg["holdout"]["sealed"] is True and cfg["spread_widening"] is None
+    for k in ("cost_scenarios", "evidence_gate", "splits", "ranking"):
+        assert cfg[k] == basket[k], k
+    markets.save_candles("EURUSD", _daily(6000), tmp_path, Granularity.D)
+    limits, inst = load_limits(ROOT / "config" / "risk.yaml"), load_instrument(ROOT / "config" / "instruments.yaml")
+    rep = markets.run("EURUSD", limits, inst, None, folder=tmp_path, base_cfg=cfg, check_lookahead=True,
+                      folder_out=tmp_path / "out", base_override=Granularity.D)
+    assert rep["base_timeframe"] == "D" and rep["market"]["financing_bp_per_day"] == 0.5
+    assert rep["same_for_all"]["financing_usd_per_day"] > 0                 # ~0.5 bp of a 1.2 price, per unit per day
+    row = rep["standalone"]["results"][0]
+    assert row["combination"] == "D" and row["lookahead_check"] == "passed"
+    assert rep["data_quality"]["coverage"] > 0.95                            # weekends are not counted as missing
