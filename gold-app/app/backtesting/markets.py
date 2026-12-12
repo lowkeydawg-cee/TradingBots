@@ -185,8 +185,9 @@ def fetch_twelvedata(symbol: str, api_key: str, start: datetime, end: datetime,
 def experiment_config(m: dict[str, Any], base: dict[str, Any] | None = None) -> dict[str, Any]:
     """The gold experiment's config with only this market's costs (and, for crypto, no session spread widening)."""
     cfg = dict(base or experiment.load_config())
+    fin_bp = float((cfg.get("costs") or {}).get("financing_bp_per_day", 0.0))
     cfg["costs"] = {"spread_usd": 1.0, "slippage_usd": 0.0, "commission_usd": 0.0, "financing_usd_per_day": 0.0,
-                    "spread_bp": float(m["spread_bp"])}
+                    "spread_bp": float(m["spread_bp"]), **({"financing_bp_per_day": fin_bp} if fin_bp else {})}
     if not m.get("spread_widening", True):
         cfg["spread_widening"] = None
     cfg["waterfall"] = False
@@ -203,14 +204,18 @@ def instrument_for(m: dict[str, Any], base: Instrument) -> Instrument:
 
 def run(key: str, limits: RiskLimits, instrument: Instrument, blackout: NewsBlackout | None,
         folder: Path = DATA_DIR, base_cfg: dict[str, Any] | None = None, check_lookahead: bool = True,
-        progress: Callable[[str], None] | None = None, folder_out: Path | None = None) -> dict[str, Any]:
+        progress: Callable[[str], None] | None = None, folder_out: Path | None = None,
+        base_override: Granularity | None = None) -> dict[str, Any]:
     m = market(key)
-    base_g = Granularity(m.get("base", "M5"))
+    base_g = base_override or Granularity(m.get("base", "M5"))
     m5 = load_candles(key, folder, base_g)
     if len(m5) < 200:
         raise ValueError(f"{key}: only {len(m5)} {base_g.value} candles stored; run the import first")
     cfg = experiment_config(m, base_cfg)
     cfg["base_timeframe"] = base_g.value
+    fin_bp = cfg["costs"].pop("financing_bp_per_day", 0.0)
+    if fin_bp:   # holding cost per unit per day, from basis points of the typical (median) price of this dataset
+        cfg["costs"]["financing_usd_per_day"] = float(m5["close"].median()) * fin_bp / 1e4
     with quality_service.calendar(m["calendar"]):
         m5 = m5[quality_service.in_trading_hours(pd.DatetimeIndex(m5.index), base_g.seconds)]
         rep = experiment.run(m5, limits_for(m, limits), instrument_for(m, instrument), blackout,
@@ -218,5 +223,6 @@ def run(key: str, limits: RiskLimits, instrument: Instrument, blackout: NewsBlac
                              folder=folder_out or ROOT / "data" / "experiment" / "markets" / key, progress=progress)
     rep["market"] = {"key": key, "name": m["name"], "source": m["source"], "calendar": m["calendar"],
                      "costs_round_trip_bp": m["spread_bp"], "base_timeframe": base_g.value,
+                     "financing_bp_per_day": fin_bp or 0.0,
                      "note": "Research only: the app trades and advises on gold alone."}
     return rep

@@ -26,7 +26,7 @@ from app.market_data.quality_service import market_open
 
 BASE = Granularity.M5
 TARGETS = (Granularity.M5, Granularity.M10, Granularity.M15, Granularity.M30, Granularity.H1)
-RULE = {"M5": "5min", "M10": "10min", "M15": "15min", "M30": "30min", "H1": "1h", "H4": "4h"}
+RULE = {"M5": "5min", "M10": "10min", "M15": "15min", "M30": "30min", "H1": "1h", "H4": "4h", "D": "1D"}
 
 
 @dataclass
