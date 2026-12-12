@@ -24,20 +24,24 @@ def _import(key: str) -> None:
     m = markets.market(key)
     cfg = markets.load_config()
     start = datetime.fromisoformat(cfg["start"]).replace(tzinfo=UTC)
+    base_g = markets.base_of(key)
     have = markets.load_candles(key)
     if len(have) and m["source"] == "binance":       # Binance never refuses: just continue from the last candle
         start = max(start, have.index[-1].to_pydatetime())
     end = datetime.now(UTC)
-    print(f"{key}: downloading five-minute candles {start:%Y-%m-%d} to {end:%Y-%m-%d} from {m['source']}")
+    print(f"{key}: downloading {base_g.value} candles {start:%Y-%m-%d} to {end:%Y-%m-%d} from {m['source']}")
     failed: list[str] = []
     if m["source"] == "binance":
+        if base_g.value != "M5":
+            raise SystemExit("Binance imports are five-minute only (they are free); remove `base` for this market")
         df = markets.fetch_binance(m["symbol"], start, end)
     elif m["source"] == "twelvedata":
         from app.settings import Settings
         key_ = Settings().twelvedata_api_key.get_secret_value()
         if not key_:
             raise SystemExit("TWELVEDATA_API_KEY is not set")
-        df, failed = markets.fetch_twelvedata(m["symbol"], key_, start, end, have=have)   # fills holes only
+        df, failed = markets.fetch_twelvedata(m["symbol"], key_, start, end, have=have,   # fills holes only
+                                              base_g=base_g)
     else:
         raise SystemExit(f"unknown source {m['source']}")
     path = markets.save_candles(key, df)

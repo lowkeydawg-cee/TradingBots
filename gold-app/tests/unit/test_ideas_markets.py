@@ -190,3 +190,51 @@ def test_empty_downloads_and_hole_filling(tmp_path: Path, monkeypatch: pytest.Mo
                                          datetime(2026, 5, 1, tzinfo=UTC), log=lambda m: None, have=full)
     assert asked == ["2026-01", "2026-02"]                        # March is stored; stops at the daily limit
     assert any("daily request limit" in f for f in failed)
+
+
+def test_thirty_minute_base_gives_the_same_candles_as_five_minute_data() -> None:
+    m5 = m5_market(3000)
+    m30 = ex.aggregate(m5, Granularity.M30, FAR).candles
+    for g in (Granularity.M30, Granularity.H1):
+        a = ex.aggregate(m5, g, FAR).candles
+        b = ex.aggregate(m30, g, FAR, Granularity.M30).candles
+        pd.testing.assert_frame_equal(a, b, check_freq=False)
+    with pytest.raises(ValueError):
+        ex.aggregate(m30, Granularity.M15, FAR, Granularity.M30)     # never builds finer candles than the base
+
+
+def test_thirty_minute_markets_store_and_download_in_bigger_chunks(tmp_path: Path,
+                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in ("GBPUSD", "USDJPY", "AUDUSD", "XAGUSD"):
+        assert markets.base_of(key) is Granularity.M30
+        assert markets.data_path(key).name == f"{key}-M30.csv.gz"
+    assert markets.base_of("EURUSD") is Granularity.M5 and markets.base_of("BTCUSDT") is Granularity.M5
+    asked: list[tuple[str, str]] = []
+
+    class Fake:
+        def __init__(self, *a: Any, **k: Any) -> None: ...
+
+        def history(self, g: Any, a: datetime, b: datetime) -> pd.DataFrame:
+            asked.append((g.value, f"{a:%Y-%m}"))
+            return markets.parse_binance([])
+
+        def close(self) -> None: ...
+    from app.market_data import twelvedata_adapter
+    monkeypatch.setattr(twelvedata_adapter, "TwelveDataGold", Fake)
+    markets.fetch_twelvedata("X/Y", "k", datetime(2025, 1, 1, tzinfo=UTC), datetime(2026, 1, 1, tzinfo=UTC),
+                             log=lambda m: None, base_g=Granularity.M30)
+    assert asked == [("M30", "2025-01"), ("M30", "2025-05"), ("M30", "2025-09")]   # 3 requests for a year, not 12
+
+
+def test_experiment_runs_on_a_thirty_minute_base() -> None:
+    m30 = ex.aggregate(m5_market(12000), Granularity.M30, FAR).candles
+    cfg = ex.load_config(ROOT / "config" / "experiment_momentum_markets.yaml")
+    cfg = {**cfg, "base_timeframe": "M30", "waterfall": False}
+    limits, inst = load_limits(ROOT / "config" / "risk.yaml"), load_instrument(ROOT / "config" / "instruments.yaml")
+    rep = ex.run(m30, limits, inst, None, "synthetic", now=FAR, cfg=cfg, check_lookahead=True)
+    assert rep["base_timeframe"] == "M30" and rep["data_quality"]["coverage"] > 0.9
+    assert [(r["combination"], r["lookahead_check"]) for r in rep["standalone"]["results"]] == [
+        ("M30", "passed"), ("H1", "passed")]
+    with pytest.raises(ValueError, match="five-minute entry"):
+        ex.run(m30, limits, inst, None, "synthetic", now=FAR,
+               cfg={**cfg, "top_down": [{"bias": "H1", "setup": "M30", "entry": True}]}, check_lookahead=False)

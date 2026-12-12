@@ -360,14 +360,15 @@ def _sc_desc(sc: dict[str, Any]) -> dict[str, Any]:
 
 
 # --- data quality per combination ---------------------------------------------------------------------------------
-def data_events(m5: pd.DataFrame, aggs: dict[Granularity, Aggregated]) -> dict[str, Any]:
+def data_events(m5: pd.DataFrame, aggs: dict[Granularity, Aggregated],
+                base_g: Granularity = Granularity.M5) -> dict[str, Any]:
     from app.market_data.quality_service import open_hours_between
-    missing = base_missing_events(m5)
+    missing = base_missing_events(m5, base_g)
     idx = pd.DatetimeIndex(m5.index)
     stale = []
     for a, b in zip(idx[:-1], idx[1:], strict=True):
-        hours = open_hours_between((a + pd.Timedelta(minutes=5)).to_pydatetime(), b.to_pydatetime())
-        if hours >= 0.5:                    # the M5 stale threshold in config/data_quality.yaml
+        hours = open_hours_between((a + pd.Timedelta(seconds=base_g.seconds)).to_pydatetime(), b.to_pydatetime())
+        if hours >= max(0.5, 2 * base_g.seconds / 3600):   # M5: the stale threshold in config/data_quality.yaml
             stale.append({"after": str(a), "before": str(b), "open_hours": round(hours, 2)})
     expected = len(m5) + len(missing)
     months = round((idx[-1] - idx[0]).total_seconds() / 86400 / 30.4375, 1) if len(idx) > 1 else 0.0
@@ -428,7 +429,8 @@ def waterfall(spec: StrategySpec, df: pd.DataFrame, g: Granularity, limits: Risk
 
 # --- look-ahead -------------------------------------------------------------------------------------------------
 def lookahead_check(spec: StrategySpec, m5: pd.DataFrame, setup_g: Granularity, bias_g: Granularity | None,
-                    entry: bool, blackout: NewsBlackout | None, sample: int = 4000) -> str:
+                    entry: bool, blackout: NewsBlackout | None, sample: int = 4000,
+                    base_g: Granularity = Granularity.M5) -> str:
     """Cuts the FIVE-MINUTE data short and rebuilds everything (aggregation included): every decision up to the cut
     must be unchanged. Any difference means something peeked at a candle that had not closed yet."""
     base = m5.tail(min(len(m5), sample))
@@ -437,8 +439,8 @@ def lookahead_check(spec: StrategySpec, m5: pd.DataFrame, setup_g: Granularity, 
     far = base.index[-1] + pd.Timedelta(days=1)
 
     def run(b: pd.DataFrame) -> pd.DataFrame:
-        s = aggregate(b, setup_g, far).candles
-        h = aggregate(b, bias_g, far) if bias_g else None
+        s = aggregate(b, setup_g, far, base_g).candles
+        h = aggregate(b, bias_g, far, base_g) if bias_g else None
         d = decide(spec, s, setup_g, h.candles if h else None, bias_g, blackout)
         if entry:
             d = entry_on_m5(d, setup_g, aggregate(b, Granularity.M5, far).candles)
@@ -539,14 +541,17 @@ def run(m5: pd.DataFrame, limits: RiskLimits, instrument: Instrument, blackout: 
         m5 = m5[~m5.index.duplicated(keep="last")].sort_index()
     costs, balance = costs_from(cfg), float(cfg["starting_balance"])
     tfs = [Granularity(x) for x in cfg["timeframes"]]
-    needed = [Granularity.M5, *tfs, *(Granularity(td[k]) for td in cfg["top_down"] for k in ("bias", "setup"))]
-    aggs = {g: aggregate(m5, g, now) for g in dict.fromkeys(needed)}        # M5 (the base) is always built
-    base = aggs[Granularity.M5].candles
+    base_g = Granularity(cfg.get("base_timeframe", "M5"))     # M5 for gold; a coarser base only for research markets
+    if base_g is not Granularity.M5 and any(td.get("entry") for td in cfg["top_down"]):
+        raise ValueError("a five-minute entry step needs five-minute data; this run's base is " + base_g.value)
+    needed = [base_g, *tfs, *(Granularity(td[k]) for td in cfg["top_down"] for k in ("bias", "setup"))]
+    aggs = {g: aggregate(m5, g, now, base_g) for g in dict.fromkeys(needed)}   # the base is always built
+    base = aggs[base_g].candles
     if len(base) < 200:
-        raise ValueError(f"only {len(base)} closed five-minute candles: not enough to run the experiment")
+        raise ValueError(f"only {len(base)} closed {base_g.value} candles: not enough to run the experiment")
     cuts = cuts_for(base, cfg)
     specs = [catalog.get(x) for x in cfg["strategies"]]
-    dq = {**data_events(base, aggs), **raw}
+    dq = {**data_events(base, aggs, base_g), **raw}
     dsg = design(cfg, specs)
     d_hash, data_hash = registry.design_hash(dsg), registry.dataset_hash(base)
     sealed = bool((cfg.get("holdout") or {}).get("sealed", True))
@@ -559,8 +564,8 @@ def run(m5: pd.DataFrame, limits: RiskLimits, instrument: Instrument, blackout: 
             step += 1
             say(f"[{step}/{total}] {spec.id} {g.value} ({time.monotonic() - t_run:.0f} s so far)")
             r = run_combo(spec, aggs[g], cuts, limits, instrument, costs, balance, blackout, cfg)
-            r["lookahead_check"] = lookahead_check(spec, base, g, None, False, blackout) if check_lookahead \
-                else "not run"
+            r["lookahead_check"] = lookahead_check(spec, base, g, None, False, blackout, base_g=base_g) \
+                if check_lookahead else "not run"
             standalone.append(r)
         for td in cfg["top_down"]:
             bg, sg = Granularity(td["bias"]), Granularity(td["setup"])
@@ -570,7 +575,7 @@ def run(m5: pd.DataFrame, limits: RiskLimits, instrument: Instrument, blackout: 
             entry = aggs[Granularity.M5] if td.get("entry") else None
             r = run_combo(spec, aggs[sg], cuts, limits, instrument, costs, balance, blackout, cfg,
                           bias=aggs[bg], entry_m5=entry)
-            r["lookahead_check"] = lookahead_check(spec, base, sg, bg, entry is not None, blackout) \
+            r["lookahead_check"] = lookahead_check(spec, base, sg, bg, entry is not None, blackout, base_g=base_g) \
                 if check_lookahead else "not run"
             top.append(r)
     for r in standalone + top:
@@ -600,7 +605,7 @@ def run(m5: pd.DataFrame, limits: RiskLimits, instrument: Instrument, blackout: 
         "multiple_testing": uncertainty.multiple_testing(variants),
         "cost_assumption": costs_model.ASSUMPTION,
         "created": now.isoformat(), "source": source, "instrument": instrument.name if hasattr(
-            instrument, "name") else "XAU/USD", "base_timeframe": "M5", "periods": cuts.as_dict(),
+            instrument, "name") else "XAU/USD", "base_timeframe": base_g.value, "periods": cuts.as_dict(),
         "same_for_all": {"starting_balance": balance, "risk_per_trade_usd": limits.risk_per_trade_usd,
                          "spread_usd": costs.spread_usd, "slippage_usd": costs.slippage_usd,
                          "commission_usd": costs.commission_usd, "financing_usd_per_day": costs.financing_usd_per_day,

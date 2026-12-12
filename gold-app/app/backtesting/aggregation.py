@@ -9,6 +9,8 @@ Rules (each one tested in tests/unit/test_timeframe_experiment.py):
 - open = first open, high = max, low = min, close = last close, volume = sum.
 A bucket that is empty because the market was closed (weekend, the daily 17:00-18:00 New York break) is simply absent
 and is not a missing-data event.
+The base is five minutes for gold. Research markets whose history is only affordable at a coarser step (config/
+markets.yaml `base`) pass `base=` (e.g. M30): the same rules then apply to that step, and finer timeframes refuse.
 """
 
 from __future__ import annotations
@@ -41,20 +43,22 @@ class Aggregated:
                 "missing_examples": self.missing_events[:10]}
 
 
-def closed_base(m5: pd.DataFrame, now: datetime | None = None) -> pd.DataFrame:
-    """Five-minute candles that have closed by `now`, sorted, one per time."""
+def closed_base(m5: pd.DataFrame, now: datetime | None = None, base_g: Granularity = BASE) -> pd.DataFrame:
+    """Base candles (five-minute unless told otherwise) that have closed by `now`, sorted, one per time."""
     now = now or datetime.now(UTC)
     df = m5[~m5.index.duplicated(keep="last")].sort_index()
-    return df[df.index + pd.Timedelta(minutes=5) <= pd.Timestamp(now)]
+    return df[df.index + pd.Timedelta(seconds=base_g.seconds) <= pd.Timestamp(now)]
 
 
-def aggregate(m5: pd.DataFrame, target: Granularity, now: datetime | None = None) -> Aggregated:
-    if target.seconds % BASE.seconds or target.seconds < BASE.seconds:
-        raise ValueError(f"cannot build {target.value} from five-minute candles")
-    base = closed_base(m5, now)
-    if target is BASE or base.empty:
+def aggregate(m5: pd.DataFrame, target: Granularity, now: datetime | None = None,
+              base_g: Granularity = BASE) -> Aggregated:
+    if target.seconds % base_g.seconds or target.seconds < base_g.seconds:
+        raise ValueError(f"cannot build {target.value} from {base_g.value} candles")
+    step = pd.Timedelta(seconds=base_g.seconds)
+    base = closed_base(m5, now, base_g)
+    if target is base_g or base.empty:
         return Aggregated(target, base.copy())
-    need = target.seconds // BASE.seconds
+    need = target.seconds // base_g.seconds
     grouped = base.resample(RULE[target.value], origin="epoch", label="left", closed="left")
     out = grouped.agg({"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"})
     count = grouped["close"].count()
@@ -66,7 +70,7 @@ def aggregate(m5: pd.DataFrame, target: Granularity, now: datetime | None = None
     last_bucket = out.index[have][-1] if have.any() else None
     if last_bucket is not None and last_bucket in partial.index:
         bucket_end = last_bucket + pd.Timedelta(seconds=target.seconds)
-        if base.index[-1] + pd.Timedelta(minutes=5) < bucket_end:
+        if base.index[-1] + step < bucket_end:
             partial = partial.drop(last_bucket)
             agg.forming_dropped = 1
     # the oldest bucket is cut by where the stored history starts, not by missing data
@@ -76,20 +80,20 @@ def aggregate(m5: pd.DataFrame, target: Granularity, now: datetime | None = None
     # a partial bucket only counts as missing data if the market was open for the whole of it
     for t in partial.index:
         end = t + pd.Timedelta(seconds=target.seconds)
-        if all(market_open((t + pd.Timedelta(minutes=5 * k + 2)).to_pydatetime())
-               for k in range(int((end - t) / pd.Timedelta(minutes=5)))):
+        if all(market_open((t + step * k + pd.Timedelta(minutes=2)).to_pydatetime())
+               for k in range(int((end - t) / step))):
             agg.incomplete_dropped += 1
             if len(agg.missing_events) < 50:
                 agg.missing_events.append(str(t))
     return agg
 
 
-def base_missing_events(m5: pd.DataFrame) -> list[str]:
-    """Five-minute candles missing while the market was open (between the first and last stored candle)."""
+def base_missing_events(m5: pd.DataFrame, base_g: Granularity = BASE) -> list[str]:
+    """Base candles missing while the market was open (between the first and last stored candle)."""
     if len(m5) < 2:
         return []
     idx = pd.DatetimeIndex(m5.index)
-    full = pd.date_range(idx[0], idx[-1], freq="5min")
+    full = pd.date_range(idx[0], idx[-1], freq=RULE[base_g.value])
     missing = full.difference(idx)
     return [str(t) for t in missing if market_open((t + pd.Timedelta(minutes=2)).to_pydatetime())]
 
