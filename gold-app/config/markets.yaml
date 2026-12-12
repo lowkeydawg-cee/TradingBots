@@ -40,9 +40,13 @@ markets:
     limits: {min_units: 1, max_units: 10000000, max_notional_usd: 600000}   # FX is traded with leverage
     instrument: {unit: euro, units_precision: 0, min_units: 1, price_precision: 5}
   # --- added 2026-12-11 for the momentum basket (same frozen rule, each market's own costs and hours) ---------------
+  # base: M30 (2026-12-12): these are tested on M30/H1 only, and 5-minute history did not fit the free Twelve Data
+  # allowance left over by the live gold app (0 months downloaded on 12-11). 30-minute candles are the same prices at
+  # about a tenth of the requests. Costs above were set before any result and are unchanged.
   GBPUSD:
     name: British pound / US dollar
     source: twelvedata
+    base: M30
     symbol: GBP/USD
     calendar: fx
     spread_bp: 1.8
@@ -52,6 +56,7 @@ markets:
   USDJPY:
     name: US dollar / Japanese yen
     source: twelvedata
+    base: M30
     symbol: USD/JPY
     calendar: fx
     spread_bp: 1.5
@@ -62,6 +67,7 @@ markets:
   AUDUSD:
     name: Australian dollar / US dollar
     source: twelvedata
+    base: M30
     symbol: AUD/USD
     calendar: fx
     spread_bp: 2.0
@@ -71,6 +77,7 @@ markets:
   XAGUSD:
     name: Silver (XAG/USD)
     source: twelvedata
+    base: M30
     symbol: XAG/USD
     calendar: gold               # metals keep the COMEX hours and daily break
     spread_bp: 8.0               # ~3 cents on ~$30-40, plus slippage; silver is far less liquid than gold

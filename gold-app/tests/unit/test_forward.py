@@ -104,3 +104,17 @@ def test_leaders_config_points_at_frozen_strategies() -> None:
         spec = catalog.get(sid)
         assert spec.info.get("league") is True and spec.version == "1.0.0"
     assert cfg["log"] != "data/forward/log.jsonl" and cfg["settle_max_days"] > 0
+
+
+def test_friday_is_written_after_the_close_not_on_monday(make_container, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    c = make_container()
+    cfg = {**CFG, "start": "2026-12-11"}                              # a Friday
+    friday_close = datetime(2026, 12, 11, 22, 0, tzinfo=UTC)          # 17:00 New York: gold closes for the weekend
+    m5 = _m5(40, friday_close)
+    out = forward.run_once(c, now=datetime(2026, 12, 12, 11, 0, tzinfo=UTC), path=tmp_path / "log.jsonl", cfg=cfg,
+                           m5=m5)
+    assert out["logged"] == ["2026-12-11"]
+    # an ordinary weekday whose data simply stops early still waits (the market was open after the last candle)
+    assert not forward.day_complete(_m5(40, datetime(2026, 12, 10, 20, 0, tzinfo=UTC)), date(2026, 12, 10),
+                                    datetime(2026, 12, 11, 6, 0, tzinfo=UTC))
+    assert not forward.day_complete(m5, date(2026, 12, 11), datetime(2026, 12, 11, 23, 0, tzinfo=UTC))  # not over

@@ -91,6 +91,20 @@ def day_result(m5: pd.DataFrame, day: date, specs: list[Any], tfs: list[Granular
     return out
 
 
+def day_complete(m5: pd.DataFrame, day: date, now: datetime) -> bool:
+    """A day can be written once the data reaches its end, or once the day is over and the market was closed from the
+    last stored candle to midnight (a Friday ends at the 17:00 New York close; it must not wait for Monday)."""
+    if m5.empty:
+        return False
+    end = pd.Timestamp(day, tz=UTC) + pd.Timedelta(days=1)
+    last_close = m5.index[-1] + pd.Timedelta(minutes=5)
+    if last_close >= end:
+        return True
+    from app.market_data.quality_service import open_hours_between
+    return now >= end.to_pydatetime() and last_close >= pd.Timestamp(day, tz=UTC) and \
+        open_hours_between(last_close.to_pydatetime(), end.to_pydatetime()) == 0
+
+
 def record_day(day: date, rows: list[dict[str, Any]], meta: dict[str, Any], path: Path = OUT) -> bool:
     """Writes the day once. Returns False if it was already written (never overwritten)."""
     if day.isoformat() in logged_days(path):
@@ -119,8 +133,7 @@ def run_once(c: Any, now: datetime | None = None, path: Path = OUT, cfg: dict[st
     _LAST_TRY[str(path)] = now
     if m5 is None:
         m5, _ = experiment.dataset(c, "stored")
-    if m5.empty or m5.index[-1] < pd.Timestamp(todo[-1], tz=UTC) + pd.Timedelta(days=1):
-        todo = [d for d in todo if len(m5) and m5.index[-1] >= pd.Timestamp(d, tz=UTC) + pd.Timedelta(days=1)]
+    todo = [d for d in todo if day_complete(m5, d, now)]
     exp_cfg = experiment.load_config()
     specs = [catalog.get(x) for x in cfg.get("strategies") or exp_cfg["strategies"]]
     tfs = [Granularity(x) for x in cfg["timeframes"]]
