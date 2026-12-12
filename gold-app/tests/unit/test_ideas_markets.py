@@ -238,3 +238,12 @@ def test_experiment_runs_on_a_thirty_minute_base() -> None:
     with pytest.raises(ValueError, match="five-minute entry"):
         ex.run(m30, limits, inst, None, "synthetic", now=FAR,
                cfg={**cfg, "top_down": [{"bias": "H1", "setup": "M30", "entry": True}]}, check_lookahead=False)
+
+
+def test_crypto_holdout_design_differs_only_in_timeframe_and_seal() -> None:
+    cfg = ex.load_config(ROOT / "config" / "holdout_momentum_crypto.yaml")
+    base = ex.load_config(ROOT / "config" / "experiment_momentum_markets.yaml")
+    assert cfg["timeframes"] == ["H1"] and cfg["holdout"]["sealed"] is False
+    assert cfg["strategies"] == base["strategies"] == ["donchian_momentum_v1"]
+    for k in set(base) - {"timeframes", "holdout"}:
+        assert cfg[k] == base[k], k
