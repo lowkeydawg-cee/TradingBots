@@ -54,7 +54,7 @@ def _import(key: str) -> None:
         print("failed months (rerun import later to fill them):", ", ".join(failed))
 
 
-def _run(key: str, skip_lookahead: bool, config: str | None = None) -> dict:
+def _run(key: str, skip_lookahead: bool, config: str | None = None, pin_from: str | None = None) -> dict:
     from app.container import build
     from app.context.point_in_time import backtest_blackout
     from app.settings import Settings
@@ -63,6 +63,15 @@ def _run(key: str, skip_lookahead: bool, config: str | None = None) -> dict:
     from pathlib import Path
     base = experiment.load_config(Path(config)) if config else None
     folder = experiment.OUT_DIR / "markets" / key / (Path(config).stem if config else "")
+    if pin_from:      # a holdout check: exactly the cut dates this market's earlier (sealed) run left unseen
+        src = experiment.OUT_DIR / "markets" / key / pin_from / "latest.json"
+        if not src.is_file():
+            raise SystemExit(f"{key}: no earlier report at {src}; refusing to pick new cut dates for a holdout check")
+        periods = json.loads(src.read_text())["periods"]
+        base = base or experiment.load_config()
+        pin = {k: periods[k] for k in ("validation_from", "out_of_sample_from")}
+        base["splits"] = {**base["splits"], "pinned": pin}
+        print(f"{key}: cut dates pinned from {src}: {base['splits']['pinned']}")
     rep = markets.run(key, c.limits, c.instrument, news, base_cfg=base, check_lookahead=not skip_lookahead,
                       folder_out=folder, progress=lambda msg: print(f"{key} {msg}", flush=True))
     path = experiment.save(rep, folder)
@@ -86,6 +95,8 @@ def main() -> None:
     ap.add_argument("--skip-lookahead", action="store_true")
     ap.add_argument("--config", default=None, help="another experiment design (default: config/experiment.yaml); "
                     "reports then go to data/experiment/markets/<KEY>/<file name>/")
+    ap.add_argument("--pin-cuts-from", default=None, help="holdout checks: reuse the cut dates of the latest report "
+                    "in data/experiment/markets/<KEY>/<this name>/ (e.g. experiment_momentum_markets)")
     a = ap.parse_args()
     configure_logging("WARNING", False)
     keys = list(markets.load_config()["markets"]) if a.market == "all" else [a.market]
@@ -96,7 +107,7 @@ def main() -> None:
         elif len(markets.load_candles(k)) < 200:
             print(f"{k}: no stored candles, skipped (run import first)")
         else:
-            rep = _run(k, a.skip_lookahead, a.config)
+            rep = _run(k, a.skip_lookahead, a.config, a.pin_cuts_from)
             summary[k] = [{"strategy": r["strategy"], "combination": r["combination"], "trades": r["oos_trades"],
                            "expectancy_r": r["oos_expectancy_r"], "label": r["label"]}
                           for mode in ("standalone", "top_down") for r in rep[mode]["ranking"]]
