@@ -87,3 +87,17 @@ strategies:
       lowest low a SELL. No trend or session filter. Stop 3 ATR, target 3R, time exit after 240 candles.
     known_weaknesses:
       - Few trades and long holds; whipsaws in ranges; results lean on a few big trends.
+  - id: regime_reversion_v1
+    version: 1.0.0
+    created: 2026-12-13
+    league: false
+    description: >-
+      Ranging-market reversion (Saint's idea 8, flaws review 2026-12-13). Trades only when gold is ranging: Kaufman
+      efficiency ratio (48) under 0.25, ATR between 0.6x and 1.6x its 500-candle median, and no 120-candle breakout
+      in the last 24 candles. Then BUY when the 48-candle z-score crosses back above -2 (SELL mirrored at +2),
+      target the 48-candle average, stop 1.5 ATR, skip if the target is under 0.8x the stop, no signal candles
+      from 20:00 UTC, time exit after 24 candles.
+    known_weaknesses:
+      - Small wins and a 1.5 ATR stop: costs take a bigger share than for momentum.
+      - A range that turns into a trend hits the stop; the breakout filter only sees breakouts that already happened.
+      - Few signals by design (three filters at once).

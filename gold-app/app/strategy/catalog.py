@@ -22,7 +22,7 @@ from app.indicators.technical import ema, rsi, sma
 from app.indicators.volatility import atr
 from app.risk.news_blackout import NewsBlackout
 from app.settings import ROOT
-from app.strategy import gold_breakout, ideas_v2
+from app.strategy import gold_breakout, ideas_v2, ideas_v3
 from app.strategy.regime import regimes
 from app.strategy.smc import concepts as smc_concepts
 from app.strategy.smc import strategy as smc_strategy
@@ -181,6 +181,9 @@ def all_strategies() -> list[StrategySpec]:
     ]
     # second round (2026-12-09), written after the first three were rejected on 6.7 years; one fixed setting each
     for sid, (fn, params) in ideas_v2.IDEAS.items():
+        specs.append(StrategySpec(sid, "1.0.0", fn, params, [params]))
+    # third round (2026-12-13): a ranging-market rule to sit beside the momentum leader
+    for sid, (fn, params) in ideas_v3.IDEAS.items():
         specs.append(StrategySpec(sid, "1.0.0", fn, params, [params]))
     for s in specs:
         s.info = info.get(s.id, {})
