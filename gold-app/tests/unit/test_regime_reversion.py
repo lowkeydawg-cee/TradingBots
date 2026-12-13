@@ -60,7 +60,8 @@ def test_versioned_kept_out_of_the_league_and_its_own_experiment() -> None:
     spec = {s.id: s for s in catalog.all_strategies()}["regime_reversion_v1"]
     assert spec.version == "1.0.0" and spec.info.get("league") is False
     cfg = ex.load_config(ROOT / "config" / "experiment_v3.yaml")
-    assert cfg["strategies"] == list(ideas_v3.IDEAS) and cfg["timeframes"] == ["M30", "H1"]
+    assert cfg["strategies"] == ["regime_reversion_v1"] and cfg["timeframes"] == ["M30", "H1"]   # v2 is forward-only
+    assert "regime_reversion_v1" in ideas_v3.IDEAS
     base = ex.load_config(ROOT / "config" / "experiment_v2.yaml")
     for k in ("costs", "cost_scenarios", "evidence_gate", "splits", "holdout", "ranking"):
         assert cfg[k] == base[k], k

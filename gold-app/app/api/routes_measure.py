@@ -128,7 +128,14 @@ def forward_record() -> dict[str, Any]:
     """The forward (day-by-day) paper record per strategy and timeframe, with yesterday's trades and drift status."""
     from app.backtesting import experiment, forward
     return as_jsonable({**forward.summary(experiment_report=experiment.latest()),
-                        "leaders": forward.leaders_summary()})
+                        "leaders": forward.leaders_summary(), "candidates": forward.candidates_summary()})
+
+
+@router.get("/reminders")
+def reminder_answers() -> dict[str, Any]:
+    """Taken / Skipped answers to the entry reminders, per strategy and timeframe (Demo only)."""
+    from app import reminders
+    return as_jsonable(reminders.summary())
 
 
 @router.get("/experiment/registry")

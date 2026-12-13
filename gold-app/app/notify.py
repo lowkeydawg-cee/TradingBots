@@ -24,7 +24,7 @@ class Notifier:
     def enabled(self) -> bool:
         return bool(self.topic)
 
-    def send(self, title: str, message: str, priority: str = "default", tags: str = "") -> bool:
+    def send(self, title: str, message: str, priority: str = "default", tags: str = "", actions: str = "") -> bool:
         self.sent.append((title, message))
         self.sent = self.sent[-50:]
         if not self.enabled:
@@ -32,6 +32,8 @@ class Notifier:
         headers = {"Title": title.encode("ascii", "replace").decode(), "Priority": priority}
         if tags:
             headers["Tags"] = tags
+        if actions:                                     # ntfy buttons (app/reminders.py: Taken / Skipped)
+            headers["Actions"] = actions
         try:
             client = self.client or httpx.Client(timeout=15)
             r = client.post(f"{self.server}/{self.topic}", content=message.encode(), headers=headers)

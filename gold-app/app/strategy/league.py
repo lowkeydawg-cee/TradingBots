@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import yaml
 
+from app import reminders
 from app.backtesting import compare as comparison
 from app.backtesting.engine import BacktestResult, Costs
 from app.container import Container
@@ -33,6 +34,7 @@ log = get_logger("league")
 CONFIG = ROOT / "config" / "league.yaml"
 SNAPSHOT = ROOT / "data" / "league.json"
 ALERTED = ROOT / "data" / "league_alerts.json"
+KILL_SWITCH = ROOT / "data" / "forward" / "kill_switch.json"   # written by app/backtesting/forward.run_leaders
 NAMES = {"smc_strict_v1": "Smart Money (strict)", "smc_balanced_v1": "Smart Money (balanced)",
          "ema_atr_benchmark_v1": "EMA benchmark", "ema_trend": "EMA trend", "vol_breakout": "Breakout",
          "mean_reversion": "Mean reversion"}
@@ -144,8 +146,16 @@ def _seen(path: Path) -> list[str]:
 
 
 # --- one pass -------------------------------------------------------------------------------------------------------
+def _stopped(path: Path) -> set[str]:
+    try:
+        return set(json.loads(path.read_text()))
+    except (OSError, ValueError):
+        return set()
+
+
 def run_once(c: Container, now: datetime | None = None, cfg: dict[str, Any] | None = None, refresh: bool = True,
-             snapshot: Path = SNAPSHOT, alerted: Path = ALERTED) -> dict[str, Any]:
+             snapshot: Path = SNAPSHOT, alerted: Path = ALERTED, kill_switch: Path = KILL_SWITCH,
+             reminders_folder: Path = reminders.FOLDER) -> dict[str, Any]:
     now = now or datetime.now(UTC)
     cfg = cfg or load_config()
     rules = yaml.safe_load(comparison.ACCEPTANCE.read_text())
@@ -153,6 +163,7 @@ def run_once(c: Container, now: datetime | None = None, cfg: dict[str, Any] | No
     seen = _seen(alerted)
     alerts_cfg = cfg.get("alerts") or {}
     quiet = _quiet(cfg, now) or c.blackout.active(now) is not None
+    stopped = _stopped(kill_switch)                 # the kill switch turned these reminders off
     rows, sent = [], []
     specs = [s for s in all_strategies() if s.info.get("league", True)]   # research-only versions stay out
     for tf in cfg["timeframes"]:
@@ -178,6 +189,7 @@ def run_once(c: Container, now: datetime | None = None, cfg: dict[str, Any] | No
             except Exception as exc:  # one strategy failing must not stop the others
                 log.error("league_strategy_failed", strategy=spec.id, error=f"{type(exc).__name__}: {exc}"[:200])
                 continue
+            rec["kill_switch_stopped"] = f"{spec.id}:{g.value}" in stopped
             rows.append(rec)
             ready_key = f"{spec.id}:{g.value}:ready"
             if rec["status"] == "ready" and ready_key not in seen:
@@ -185,7 +197,7 @@ def run_once(c: Container, now: datetime | None = None, cfg: dict[str, Any] | No
                 c.notifier.send(f"Gold league: {rec['name']} {TF[g.value]} has met every rule",
                                 f"{rec['closed_trades']} pretend trades, ${rec['pnl']:,.2f}. Ask Claude to propose "
                                 "it; switching what the app trades is your decision.", tags="trophy")
-            if not fresh or quiet:
+            if not fresh or quiet or rec["kill_switch_stopped"]:
                 continue
             dec = comparison.decisions_for(spec, df.tail(int(cfg["history"].get(tf, 3000))), g, spec.params, c.blackout)
             row = dec.iloc[-1]
@@ -194,8 +206,15 @@ def run_once(c: Container, now: datetime | None = None, cfg: dict[str, Any] | No
             if alerts_cfg.get("entries", True) and row["decision"] != Decision.NO_TRADE.value and not live_dup \
                     and key not in seen:
                 seen.append(key)
+                rid = reminders.reminder_id(key)
                 c.notifier.send(*entry_alert(spec, g, row, last_t, c, rec), priority="high",
-                                tags="chart_with_upwards_trend")
+                                tags="chart_with_upwards_trend", actions=reminders.actions(c.notifier, rid))
+                if c.notifier.enabled:                      # no buttons without alerts: nothing to answer
+                    reminders.record_sent(rid, {
+                        "strategy": spec.id, "timeframe": g.value, "side": str(row["decision"]),
+                        "entry": float(row["entry"]), "stop": float(row["stop"]), "target": float(row["target"]),
+                        "candle_closed_at": (last_t + pd.Timedelta(seconds=g.seconds)).isoformat()},
+                        now, reminders_folder)
                 sent.append(key)
             if alerts_cfg.get("setting_up", True) and row["decision"] == Decision.NO_TRADE.value:
                 f = forming(spec, g, df, c)

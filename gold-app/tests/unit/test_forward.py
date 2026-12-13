@@ -118,3 +118,44 @@ def test_friday_is_written_after_the_close_not_on_monday(make_container, tmp_pat
     assert not forward.day_complete(_m5(40, datetime(2026, 12, 10, 20, 0, tzinfo=UTC)), date(2026, 12, 10),
                                     datetime(2026, 12, 11, 6, 0, tzinfo=UTC))
     assert not forward.day_complete(m5, date(2026, 12, 11), datetime(2026, 12, 11, 23, 0, tzinfo=UTC))  # not over
+
+
+KS = {"first_trades": 30, "max_avg_r": 0.0, "max_drawdown_pct": 15, "r_pct": 0.5}
+
+
+def test_kill_switch_limits() -> None:
+    assert not forward.kill_switch([-1.0] * 29, KS)["tripped"]           # 14.5% fall, under 30 trades: not yet
+    ks = forward.kill_switch([-1.0] * 30, KS)
+    assert ks["tripped"] and "drawdown 15%" in ks["reason"]               # 30R = 15% of the account
+    ks = forward.kill_switch([1.0, -1.1] * 15, KS)                        # 30 trades, average -0.05R, small fall
+    assert ks["tripped"] and ks["reason"].startswith("average") and ks["max_drawdown_r"] < 3
+    assert not forward.kill_switch([1.0, -0.9] * 15, KS)["tripped"]       # positive average: keeps going
+    assert forward.kill_switch([], KS) == {"tripped": False, "reason": None, "trades": 0, "max_drawdown_r": 0.0,
+                                           "max_drawdown_pct": 0.0}
+
+
+def test_kill_switch_stops_reminders_once_and_resume_counts_afresh(make_container, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    path, state = tmp_path / "log.jsonl", tmp_path / "ks.json"
+    row: dict[str, Any] = {"strategy": "donchian_momentum_v1", "version": "1.0.0", "timeframe": "H1"}
+    for i in range(30):
+        forward.record_day(date(2026, 12, 1) + timedelta(days=i), [{**row, "r": [-1.0], "pnl": -50.0}], {}, path)
+    cfg = {**CFG, "kill_switch": KS}
+    s = forward.summary(path, None, cfg)
+    assert s["rows"][0]["status"].startswith("STOPPED") and s["rows"][0]["kill_switch"]["tripped"]
+    c = make_container()
+    before = len(c.notifier.sent)
+    assert forward.apply_kill_switch(c, s, state) == ["donchian_momentum_v1:H1"]
+    assert forward.apply_kill_switch(c, s, state) == ["donchian_momentum_v1:H1"]
+    assert len(c.notifier.sent) == before + 1                             # one alert, not one per pass
+    from app.strategy import league
+    assert league._stopped(state) == {"donchian_momentum_v1:H1"}
+    resumed = {**cfg, "kill_switch": {**KS, "resumed": {"donchian_momentum_v1:H1": "2026-12-28"}}}
+    s2 = forward.summary(path, None, resumed)
+    assert not s2["rows"][0]["kill_switch"]["tripped"] and s2["rows"][0]["kill_switch"]["trades"] == 3
+    forward.apply_kill_switch(c, s2, state)
+    assert league._stopped(state) == set()
+
+
+def test_leaders_kill_switch_is_set() -> None:
+    ks = forward.load_config(forward.LEADERS_CONFIG)["kill_switch"]
+    assert (ks["first_trades"], ks["max_avg_r"], ks["max_drawdown_pct"], ks["r_pct"]) == (30, 0.0, 15, 0.5)

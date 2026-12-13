@@ -11,3 +11,10 @@ past_test_folder: data/experiment/holdout_donchian_v1   # drift is judged agains
 drift:
   min_trades: 20
   expectancy_gap_r: 0.3
+kill_switch:                     # Saint's stop rule (idea 2, 2026-12-13), fixed before any forward result was known
+  first_trades: 30               # after this many forward trades ...
+  max_avg_r: 0.0                 # ... an average below 0R stops the reminders
+  max_drawdown_pct: 15           # and at any time, a fall of 15% of the demo account from its best point stops them
+  r_pct: 0.5                     # one R = $50 of the $10,000 demo account (config/risk.yaml) = 0.5%, so 15% = 30R
+  resumed: {}                    # after a re-test Saint may turn one back on: {"donchian_momentum_v1:H1": "2027-02-01"}
+                                 # (the rule then counts trades from that day). Only Saint decides this.

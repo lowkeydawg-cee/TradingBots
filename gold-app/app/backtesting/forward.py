@@ -34,6 +34,8 @@ from app.strategy import catalog
 CONFIG = ROOT / "config" / "forward.yaml"
 OUT = ROOT / "data" / "forward" / "log.jsonl"
 LEADERS_CONFIG = ROOT / "config" / "forward_leaders.yaml"
+CANDIDATES_CONFIG = ROOT / "config" / "forward_candidates.yaml"
+KILL_SWITCH_STATE = ROOT / "data" / "forward" / "kill_switch.json"   # read by the league: no reminders while stopped
 _LAST_TRY: dict[str, datetime] = {}         # per log: load the archive at most hourly
 
 
@@ -143,7 +145,8 @@ def run_once(c: Any, now: datetime | None = None, path: Path = OUT, cfg: dict[st
     settle = int(cfg.get("settle_max_days", 0))
     logged, waiting = [], []
     for d in todo:
-        rows = day_result(m5, d, specs, tfs, c.limits, c.instrument, news, exp_cfg)
+        rows = day_result(m5, d, specs, tfs, c.limits, c.instrument, news, exp_cfg,
+                          int(cfg.get("warmup_days", 30)))
         # slow strategies hold for days: wait until that day's trades have closed (at most settle_max_days), so the
         # day is written once with real results instead of "still open"
         if settle and any(r.get("still_open") for r in rows) and (now.date() - d).days < settle:
@@ -154,10 +157,69 @@ def run_once(c: Any, now: datetime | None = None, path: Path = OUT, cfg: dict[st
     return {"logged": logged, **({"waiting_for_open_trades": waiting} if waiting else {})}
 
 
-def run_leaders(c: Any, now: datetime | None = None) -> dict[str, Any]:
-    """The forward record of the strategies that passed the holdout (config/forward_leaders.yaml), in its own log."""
+def run_leaders(c: Any, now: datetime | None = None, state: Path = KILL_SWITCH_STATE) -> dict[str, Any]:
+    """The forward record of the strategies that passed the holdout (config/forward_leaders.yaml), in its own log.
+    Then the kill switch: a strategy/timeframe that trips it gets one phone alert and its reminders stop."""
     cfg = load_config(LEADERS_CONFIG)
+    out = run_once(c, now, ROOT / str(cfg["log"]), cfg)
+    if cfg.get("kill_switch"):
+        out["stopped"] = apply_kill_switch(c, leaders_summary(), state, now)
+    return out
+
+
+def kill_switch(r: list[float], ks: dict[str, Any]) -> dict[str, Any]:
+    """Saint's stop rule (idea 2 of the 2026-12-13 review), fixed before any forward result was known.
+    Trips when, after `first_trades` forward trades, the average is below `max_avg_r`, or at ANY point when the
+    fall from the best running total is `max_drawdown_pct` of the demo account or more (one R = `r_pct` percent).
+    It only stops reminders and says so; it never trades and never changes a rule."""
+    n = len(r)
+    eq = np.cumsum(r) if n else np.zeros(0)
+    dd_r = float(np.max(np.maximum.accumulate(np.r_[0.0, eq]) - np.r_[0.0, eq])) if n else 0.0
+    dd_pct = round(dd_r * float(ks["r_pct"]), 2)
+    avg = float(np.mean(r)) if n else None
+    reason = None
+    if dd_pct >= float(ks["max_drawdown_pct"]):
+        reason = f"drawdown {dd_pct:g}% of the account ({dd_r:.1f}R) reached the {ks['max_drawdown_pct']}% limit"
+    elif n >= int(ks["first_trades"]) and avg is not None and avg < float(ks["max_avg_r"]):
+        reason = f"average {avg:+.2f}R after {n} forward trades is below {float(ks['max_avg_r']):+.2f}R"
+    return {"tripped": reason is not None, "reason": reason, "trades": n, "max_drawdown_r": round(dd_r, 2),
+            "max_drawdown_pct": dd_pct}
+
+
+def apply_kill_switch(c: Any, summ: dict[str, Any], state: Path = KILL_SWITCH_STATE,
+                      now: datetime | None = None) -> list[str]:
+    """Writes the stopped strategy/timeframes to `state` (the league reads it) and alerts once for each new one."""
+    now = now or datetime.now(UTC)
+    try:
+        old = dict(json.loads(state.read_text()))
+    except (OSError, ValueError):
+        old = {}
+    new: dict[str, Any] = {}
+    for row in summ.get("rows") or []:
+        ks = row.get("kill_switch") or {}
+        if not ks.get("tripped"):
+            continue
+        key = f"{row['strategy']}:{row['timeframe']}"
+        new[key] = old.get(key) or {"stopped_at": now.isoformat(), "reason": ks["reason"]}
+        if key not in old:
+            c.notifier.send(f"Gold kill switch: {row['strategy']} {row['timeframe']} stopped",
+                            f"{ks['reason']}. Reminders for it are off from now. Re-test before anything else; "
+                            "turning it back on is your decision (ask Claude). Demo only.", priority="high",
+                            tags="octagonal_sign")
+    state.parent.mkdir(parents=True, exist_ok=True)
+    state.write_text(json.dumps(new, indent=1))
+    return sorted(new)
+
+
+def run_candidates(c: Any, now: datetime | None = None) -> dict[str, Any]:
+    """Pre-registered new versions (config/forward_candidates.yaml), judged on forward days only, in their own log."""
+    cfg = load_config(CANDIDATES_CONFIG)
     return run_once(c, now, ROOT / str(cfg["log"]), cfg)
+
+
+def candidates_summary() -> dict[str, Any]:
+    cfg = load_config(CANDIDATES_CONFIG)
+    return {**summary(ROOT / str(cfg["log"]), None, cfg), "judgement": cfg.get("judgement")}
 
 
 def leaders_summary() -> dict[str, Any]:
@@ -178,11 +240,14 @@ def summary(path: Path = OUT, experiment_report: dict[str, Any] | None = None,
             a["r"] += row.get("r") or []
             a["pnl"] += row.get("pnl") or 0.0
             a["days"] += 1
+            a.setdefault("dated", []).extend((d["day"], x) for x in row.get("r") or [])
     past: dict[tuple[str, str], float | None] = {}
     for r in ((experiment_report or {}).get("standalone") or {}).get("results") or []:
         o = r.get(r.get("evaluated_on") or "validation") or {}
         past[(r["strategy"], r["timeframe"])] = o.get("expectancy_r")
     min_trades, gap = int(cfg["drift"]["min_trades"]), float(cfg["drift"]["expectancy_gap_r"])
+    ks_cfg = cfg.get("kill_switch") or None
+    resumed = {str(k): str(v) for k, v in ((ks_cfg or {}).get("resumed") or {}).items()}
     rows = []
     for (sid, ver, tf), a in sorted(agg.items()):
         n = len(a["r"])
@@ -196,9 +261,16 @@ def summary(path: Path = OUT, experiment_report: dict[str, Any] | None = None,
             status = "DRIFT: forward results are well below the past test"
         else:
             status = "in line with the past test"
+        extra: dict[str, Any] = {}
+        if ks_cfg:
+            since = resumed.get(f"{sid}:{tf}", "")          # after a re-test, counting starts again from that day
+            ks = kill_switch([x for day, x in a.get("dated", []) if day >= since], ks_cfg)
+            extra["kill_switch"] = {**ks, **({"counting_from": since} if since else {})}
+            if ks["tripped"]:
+                status = f"STOPPED by the kill switch: {ks['reason']}"
         rows.append({"strategy": sid, "version": ver, "timeframe": tf, "days": a["days"], "trades": n,
                      "expectancy_r": fwd, "total_pnl": round(a["pnl"], 2), "past_expectancy_r": ref,
-                     "status": status})
+                     "status": status, **extra})
     last = days[-1] if days else None
     return {"start": str(cfg["start"]), "days_logged": len(days), "last_day": last["day"] if last else None,
             "yesterday": last["rows"] if last else [], "rows": rows,
