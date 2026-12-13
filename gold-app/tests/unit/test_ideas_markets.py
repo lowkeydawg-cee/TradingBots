@@ -274,3 +274,9 @@ def test_daily_currency_test_uses_the_frozen_rule_and_charges_financing(tmp_path
     row = rep["standalone"]["results"][0]
     assert row["combination"] == "D" and row["lookahead_check"] == "passed"
     assert rep["data_quality"]["coverage"] > 0.95                            # weekends are not counted as missing
+
+
+def test_gold_daily_history_is_a_research_market() -> None:
+    m = markets.market("XAUUSD")
+    assert markets.base_of("XAUUSD") is Granularity.D and m["calendar"] == "gold" and m["source"] == "twelvedata"
+    assert markets.data_path("XAUUSD").name == "XAUUSD-D.csv.gz"

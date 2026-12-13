@@ -30,6 +30,10 @@ def main() -> None:
                     "(a data/experiment/... json), so a holdout check uses exactly the period that run left unseen")
     ap.add_argument("--skip-waterfall", action="store_true", help="skip the rejection waterfall (diagnostics only; "
                     "rankings and evidence labels do not depend on it). It is slow on multi-year data")
+    ap.add_argument("--financing-bp", type=float, default=None,
+                    help="DIAGNOSTIC: charge an overnight swap of this many basis points of the typical price per "
+                    "day held, on every position; the report goes to "
+                    "data/experiment/diagnostics/<config>-swap<bp>/ and never replaces a real result")
     a = ap.parse_args()
     configure_logging("WARNING", False)
     c = build(Settings(), create_tables=True)
@@ -48,6 +52,12 @@ def main() -> None:
         print("cut dates pinned from", a.pin_cuts, cfg["splits"]["pinned"])
     if a.skip_waterfall:
         cfg["waterfall"] = False
+    if a.financing_bp is not None:
+        per_day = float(m5["close"].median()) * a.financing_bp / 1e4
+        cfg["costs"] = {**cfg["costs"], "financing_usd_per_day": per_day}
+        stem = Path(a.config).stem if a.config else "experiment"
+        folder = experiment.OUT_DIR / "diagnostics" / f"{stem}-swap{a.financing_bp:g}"
+        print(f"DIAGNOSTIC: swap {a.financing_bp:g} bp/day = ${per_day:.2f} per ounce per day; report in {folder}")
     rep = experiment.run(m5, c.limits, c.instrument, news, label, cfg=cfg, check_lookahead=not a.skip_lookahead,
                          manifest=manifest.latest(a.provider or c.provider.name),
                          folder=folder, progress=lambda m: print(m, flush=True))
