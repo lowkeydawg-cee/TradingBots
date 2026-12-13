@@ -140,3 +140,23 @@ def test_weekend_and_daily_break_prints_are_not_market_prices() -> None:
     assert mask.tolist() == expected
     assert not mask[idx.weekday == 5].any()                               # nothing on Saturday
     assert mask[(idx >= pd.Timestamp("2026-12-07 00:00", tz=UTC))].any()   # Sunday evening New York open onward
+
+
+def test_no_repeat_requests_while_the_market_is_shut() -> None:
+    seen: list[httpx.Request] = []
+    clock = Clock()
+    clock.t = datetime(2026, 12, 12, 9, 0, tzinfo=UTC).timestamp()          # Saturday: gold is closed
+    friday_close = datetime(2026, 12, 11, 21, 55)
+    p = TwelveDataGold("k", 0.4, client=_client(lambda r: {"status": "ok", "values": _bars(10, friday_close)}, seen),
+                       clock=clock)
+    p.candles(Granularity.M5, 5)
+    for hours in (1, 10, 30):                                                 # still the weekend
+        clock.t = datetime(2026, 12, 12, 9, 0, tzinfo=UTC).timestamp() + hours * 3600
+        p.candles(Granularity.M5, 5)
+    assert len(seen) == 1
+    clock.t = datetime(2026, 12, 14, 9, 0, tzinfo=UTC).timestamp()           # Monday, open again: asks afresh
+    p.candles(Granularity.M5, 5)
+    assert len(seen) == 2
+    clock.t += 120                                                            # open market: normal 60 s cache
+    p.candles(Granularity.M5, 5)
+    assert len(seen) == 3

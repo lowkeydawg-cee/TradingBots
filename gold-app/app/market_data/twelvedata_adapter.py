@@ -156,12 +156,20 @@ class TwelveDataGold(MarketDataProvider):
     def _get_json(self, path: str, params: dict[str, Any], ttl: float) -> Any:
         key = (path, tuple(sorted(params.items())))
         hit = self._cache.get(key)
-        if hit and self.clock() - hit[0] < ttl:
+        if hit and (self.clock() - hit[0] < ttl or self._closed_since(hit[0])):
             return hit[1]
         self.budget.spend()
         data = self._fetch(path, params)
         self._cache[key] = (self.clock(), data)
         return data
+
+    def _closed_since(self, fetched: float) -> bool:
+        """True when the market has been shut from 10 minutes before `fetched` until now (weekend, daily break): the
+        price cannot have changed, so the stored answer is reused instead of spending another request. Without this
+        the worker spent the whole free allowance re-asking for the same Friday close all weekend."""
+        from app.market_data.quality_service import open_hours_between
+        start = datetime.fromtimestamp(fetched - 600, UTC)
+        return open_hours_between(start, datetime.fromtimestamp(self.clock(), UTC), step_min=5) == 0
 
     def _get(self, interval: str, count: int) -> Any:
         return self._get_json("time_series", {"interval": interval, "outputsize": min(count, MAX_PER_CALL)},
