@@ -1,0 +1,18 @@
+# Pre-registered new versions, judged ONLY on forward days (app/backtesting/forward.py run_candidates). Written
+# 2026-12-13, before any of these days existed. Same rules as config/forward_leaders.yaml: each day written once,
+# never re-scored; paper record, no orders, no reminders.
+start: "2026-12-14"
+strategies: [donchian_momentum_v2]     # idea 5: the leader with a sell filter (sells only in a falling daily trend)
+timeframes: [M30, H1]
+catch_up_days: 5
+settle_max_days: 14
+warmup_days: 120                       # the sell filter needs 50 finished days of history before each day
+log: data/forward/candidates.jsonl
+drift:                                 # no past test to compare with (forward only); kept for the shared summary
+  min_trades: 20
+  expectancy_gap_r: 0.3
+judgement: >-
+  Decided before any forward day: once donchian_momentum_v2 and donchian_momentum_v1 (leaders log) each have at least
+  30 forward trades on the same timeframe from 2026-12-14, v2 is proposed to Saint as the reminder version only if its
+  average R is at least 0.10R higher AND its largest drawdown is no deeper. Otherwise v1 stays and v2 is retired.
+  No settings of v2 are changed in between; a change would be a new version with a new start date.

@@ -14,10 +14,10 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel, ConfigDict
 
-from app.domain.enums import Granularity
+from app.domain.enums import Decision, Granularity
 from app.indicators.volatility import atr
 from app.risk.news_blackout import NewsBlackout
-from app.strategy.ideas_v2 import _out
+from app.strategy.ideas_v2 import MomentumParams, _out, donchian_momentum
 
 
 class ReversionParams(BaseModel):
@@ -82,4 +82,32 @@ def regime_reversion(df: pd.DataFrame, htf: pd.DataFrame, g: Granularity, htf_g:
     return _out(df, buy, sell, cv - sign * d, mv, a)
 
 
-IDEAS: dict[str, tuple[Any, Any]] = {"regime_reversion_v1": (regime_reversion, ReversionParams())}
+# --- idea 5: the momentum leader with a sell filter -----------------------------------------------------------------
+class SellFilterParams(MomentumParams):
+    daily_sma: int = 50                # a SELL needs the last finished UTC day's close below its 50-day average
+
+
+def last_day_below_average(df: pd.DataFrame, n: int) -> pd.Series:
+    """True on each candle when the last FINISHED UTC day closed below the average of the last n daily closes.
+    A day's close is the close of its last candle and is only used from the next UTC day on (no look-ahead).
+    False while fewer than n days exist."""
+    idx = pd.DatetimeIndex(df.index)
+    daily = df["close"].astype(float).groupby(idx.normalize()).last()
+    below = (daily < daily.rolling(n, min_periods=n).mean()).astype(float)
+    known = below.shift(1)                              # today's candles only see yesterday's verdict
+    return pd.Series(known.reindex(idx.normalize()).to_numpy() == 1.0, index=df.index)
+
+
+def donchian_momentum_sell_filter(df: pd.DataFrame, htf: pd.DataFrame, g: Granularity, htf_g: Granularity,
+                                  p: SellFilterParams, blackout: NewsBlackout | None = None) -> pd.DataFrame:
+    """donchian_momentum_v1 unchanged for BUYs; a SELL is kept only when the daily trend is down (last finished
+    day's close under its daily_sma-day average). Pre-registered 2026-12-13 and judged on forward days only."""
+    out = donchian_momentum(df, htf, g, htf_g, p, blackout)
+    drop = (out["decision"] == Decision.SELL.value).to_numpy() & ~last_day_below_average(df, p.daily_sma).to_numpy()
+    out.loc[drop, "decision"] = Decision.NO_TRADE.value
+    out.loc[drop, ["entry", "stop", "target"]] = np.nan
+    return out
+
+
+IDEAS: dict[str, tuple[Any, Any]] = {"regime_reversion_v1": (regime_reversion, ReversionParams()),
+                                     "donchian_momentum_v2": (donchian_momentum_sell_filter, SellFilterParams())}

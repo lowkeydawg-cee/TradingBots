@@ -19,6 +19,7 @@ import time
 
 import _bootstrap  # noqa: F401
 
+from app import reminders
 from app.backtesting import forward
 from app.container import build
 from app.context import verification
@@ -34,6 +35,8 @@ _stop = False
 STEPS = [("market", market_worker.run_once), ("archive", market_worker.archive), ("news", news_worker.run_once),
          ("league", league.run_once), ("verify", verification.run_once), ("signal", signal_worker.run_once),
          ("context", context_worker.run_once), ("forward", forward.run_once), ("forward_leaders", forward.run_leaders),
+         ("forward_candidates", forward.run_candidates),
+         ("reminder_replies", reminders.run_once),
          ("monitoring", monitoring_worker.run_once)]
 
 

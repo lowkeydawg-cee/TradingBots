@@ -101,3 +101,16 @@ strategies:
       - Small wins and a 1.5 ATR stop: costs take a bigger share than for momentum.
       - A range that turns into a trend hits the stop; the breakout filter only sees breakouts that already happened.
       - Few signals by design (three filters at once).
+  - id: donchian_momentum_v2
+    version: 1.0.0
+    created: 2026-12-13
+    league: false
+    description: >-
+      Saint's idea 5 (flaws review 2026-12-13): donchian_momentum_v1 with one change, fixed before any test. BUYs are
+      unchanged; a SELL is kept only when the last finished UTC day closed below its 50-day average. Reason: in the
+      tests the profit came from buys while sells lost in validation. Judged on forward days only
+      (config/forward_candidates.yaml, from 2026-12-14), never on the history that suggested it.
+    known_weaknesses:
+      - The idea came from looking at past results, so a past test would flatter it; only forward days count.
+      - Gold has risen for years; a filter that blocks sells may simply be betting on that continuing.
+      - Fewer trades than v1, so a verdict needs longer.

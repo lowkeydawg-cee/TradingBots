@@ -26,7 +26,8 @@ def setup(make_container, tmp_path: Path):  # type: ignore[no-untyped-def]
     c = make_container()
     market_worker.run_once(c, count=1500)
     df = c.candles.load(Granularity.D, limit=1500)
-    paths = {"snapshot": tmp_path / "league.json", "alerted": tmp_path / "alerted.json"}
+    paths = {"snapshot": tmp_path / "league.json", "alerted": tmp_path / "alerted.json",
+             "kill_switch": tmp_path / "kill_switch.json", "reminders_folder": tmp_path / "reminders"}
     return c, df, paths
 
 
@@ -107,3 +108,49 @@ def test_league_api_reads_the_snapshot(make_container, monkeypatch, tmp_path: Pa
     monkeypatch.setattr(league.latest_snapshot, "__defaults__", (snap,))
     with TestClient(create_app(make_container()), client=("127.0.0.1", 5)) as tc:
         assert tc.get("/api/league").json()["rows"][0]["id"] == "ema_trend"
+
+
+def test_kill_switch_stops_that_strategys_reminders(setup, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    c, df, paths = setup
+    _force_buy(monkeypatch, "ema_trend")
+    paths["kill_switch"].write_text('{"ema_trend:D": {"reason": "test"}}')
+    now = (df.index[-1] + pd.Timedelta(days=1, hours=1)).to_pydatetime()
+    assert league.run_once(c, now=now, cfg=cfg(df), refresh=False, **paths)["alerts"] == 0
+    snap = league.latest_snapshot(paths["snapshot"])
+    assert [r["kill_switch_stopped"] for r in snap["rows"] if r["id"] == "ema_trend"] == [True]
+
+
+def test_entry_reminder_has_taken_and_skipped_buttons(setup, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    import json
+
+    import httpx
+
+    from app import reminders
+    c, df, paths = setup
+    _force_buy(monkeypatch, "ema_trend")
+    posts: list[httpx.Request] = []
+    c.notifier.topic, c.notifier.client = "secret-topic", httpx.Client(transport=httpx.MockTransport(
+        lambda req: posts.append(req) or httpx.Response(200)))
+    now = (df.index[-1] + pd.Timedelta(days=1, hours=1)).to_pydatetime()
+    assert league.run_once(c, now=now, cfg=cfg(df), refresh=False, **paths)["alerts"] == 1
+    head = posts[-1].headers["Actions"]
+    sent = [json.loads(x) for x in (paths["reminders_folder"] / "sent.jsonl").read_text().splitlines()]
+    rid = sent[0]["id"]
+    assert f"body=taken {rid}" in head and f"body=skipped {rid}" in head and "secret-topic-replies" in head
+    assert sent[0]["strategy"] == "ema_trend" and sent[0]["side"] == "BUY"
+    # the phone posts "taken <id>" to the reply topic; the worker reads it once
+    closed = datetime.fromisoformat(sent[0]["candle_closed_at"])
+    stream = "\n".join(json.dumps(m) for m in [
+        {"id": "a1", "event": "open"},
+        {"id": "a2", "event": "message", "time": int(closed.timestamp()) + 600, "message": f"taken {rid}"},
+        {"id": "a3", "event": "message", "time": int(closed.timestamp()) + 900, "message": f"skipped {rid}"},
+        {"id": "a4", "event": "message", "time": 1, "message": "taken nosuchid"}])
+    seen: list[httpx.Request] = []
+    poll = httpx.Client(transport=httpx.MockTransport(lambda req: seen.append(req) or httpx.Response(200, text=stream)))
+    out = reminders.run_once(c, now=now, folder=paths["reminders_folder"], client=poll)
+    assert out == {"answers": 1} and seen[0].url.params["since"] == "24h"
+    assert reminders.run_once(c, now=now, folder=paths["reminders_folder"], client=poll) == {"answers": 0}
+    assert seen[1].url.params["since"] == "a4"                     # continues after the last message read
+    row = reminders.summary(paths["reminders_folder"])["rows"][0]
+    assert (row["reminders"], row["taken"], row["skipped"], row["no_answer"]) == (1, 1, 0, 0)
+    assert row["median_minutes_late"] == 10.0                      # first tap counts; ten minutes after the close
