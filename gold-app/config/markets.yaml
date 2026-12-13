@@ -84,3 +84,15 @@ markets:
     spread_widening: true
     limits: {min_units: 0.1, max_units: 100000, max_notional_usd: 60000}
     instrument: {unit: ounce, units_precision: 1, min_units: 0.1, price_precision: 3}
+  # --- added 2026-12-13: gold DAILY back to 1979, for the regime check (flaws review). Gold intraday stays in the app's
+  # own database; this key is research-only daily history (decades of rising, flat and falling gold).
+  XAUUSD:
+    name: Gold (XAU/USD) daily
+    source: twelvedata
+    symbol: XAU/USD
+    base: D
+    calendar: gold
+    spread_bp: 3.0               # ~$0.45 round trip at old ~$1,500 prices; generous at today's prices
+    spread_widening: false
+    limits: {min_units: 0.01, max_units: 100000, max_notional_usd: 600000}
+    instrument: {unit: ounce, units_precision: 2, min_units: 0.01, price_precision: 2}
