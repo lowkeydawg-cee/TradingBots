@@ -17,8 +17,8 @@ from spending requests twice.
 
 from __future__ import annotations
 
-import fcntl
 import json
+import sys
 import time
 from collections import deque
 from collections.abc import Callable, Iterator
@@ -68,6 +68,35 @@ def parse_json(payload: Any) -> pd.DataFrame:
 SHARED_LEDGER = ROOT / "data" / "twelvedata_budget.json"
 
 
+@contextmanager
+def _exclusive_lock(path: Path) -> Iterator[None]:
+    """Machine-wide exclusive lock held on a side file `<path>.lock`: fcntl on Linux/macOS, msvcrt on Windows."""
+    with open(path.with_name(path.name + ".lock"), "a+b") as lk:
+        if sys.platform == "win32":
+            import msvcrt
+
+            lk.seek(0)
+            while True:
+                try:
+                    msvcrt.locking(lk.fileno(), msvcrt.LK_LOCK, 1)  # retries for ~10 s, then raises
+                    break
+                except OSError:
+                    continue
+            try:
+                yield
+            finally:
+                lk.seek(0)
+                msvcrt.locking(lk.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lk, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lk, fcntl.LOCK_UN)
+
+
 class Budget:
     """Counts requests in the last minute and the last day; refuses one that would break the free-plan limits.
 
@@ -92,20 +121,16 @@ class Budget:
             yield self.calls
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        with open(self.path, "a+") as fh:
-            fcntl.flock(fh, fcntl.LOCK_EX)
+        with _exclusive_lock(self.path), open(self.path, "a+") as fh:
+            fh.seek(0)
             try:
-                fh.seek(0)
-                try:
-                    calls = deque(float(x) for x in json.loads(fh.read() or "[]"))
-                except ValueError:
-                    calls = deque()
-                yield calls
-                fh.seek(0)
-                fh.truncate()
-                fh.write(json.dumps(list(calls)))
-            finally:
-                fcntl.flock(fh, fcntl.LOCK_UN)
+                calls = deque(float(x) for x in json.loads(fh.read() or "[]"))
+            except ValueError:
+                calls = deque()
+            yield calls
+            fh.seek(0)
+            fh.truncate()
+            fh.write(json.dumps(list(calls)))
 
     def spend(self, background: bool = False) -> None:
         per_minute, per_day = self._limits(background)

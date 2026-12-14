@@ -145,7 +145,7 @@ def test_sources_that_disagree_block_the_decision(candles, make_container, tmp_p
 
 # --- strategy versions ---------------------------------------------------------------------------------------------
 def _hash(dec: pd.DataFrame) -> str:
-    cols = dec[["decision", "entry", "stop", "target", "reasons"]].round(6).astype(str).to_csv()
+    cols = dec[["decision", "entry", "stop", "target", "reasons"]].round(6).astype(str).to_csv(lineterminator="\n")
     return hashlib.sha256(cols.encode()).hexdigest()[:16]
 
 
